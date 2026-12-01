@@ -518,6 +518,7 @@ function NewChat({ onCreate }: { onCreate: (backend: AgentBackend, profile?: str
           {item("claude_code", "Claude Code")}
           {item("codex", "Codex")}
           {item("kiro", "Kiro")}
+          {item("antigravity", "Antigravity")}
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>

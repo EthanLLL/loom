@@ -530,7 +530,7 @@ function App() {
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 font-sans text-muted-foreground">
               <p>No session selected.</p>
               <div className="flex flex-wrap justify-center gap-2">
-                {(["claude_code", "codex", "kiro"] as const).map((backend) => (
+                {(["claude_code", "codex", "kiro", "antigravity"] as const).map((backend) => (
                   <Button key={backend} variant="outline" onClick={() => create(backend)}>
                     <BackendIcon backend={backend} />
                     New {BACKEND_NAMES[backend]} session
@@ -703,7 +703,12 @@ function App() {
   )
 }
 
-const BACKEND_NAMES = { claude_code: "Claude Code", codex: "Codex", kiro: "Kiro" } as const
+const BACKEND_NAMES = {
+  claude_code: "Claude Code",
+  codex: "Codex",
+  kiro: "Kiro",
+  antigravity: "Antigravity",
+} as const
 
 // The conversation and the column beside it, each a card beside the floating
 // sidebar, as shadcn's inset layout has its content; not on a phone, where

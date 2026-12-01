@@ -1,19 +1,23 @@
-# Backends: Claude Code, Codex and Kiro
+# Backends: Claude Code, Codex, Kiro and Antigravity
 
 Loom runs no agent loop of its own. Each session is bound for life to one
-conversation in one of three CLIs (`Loom.Agent.Backend` `kind ::
-:claude_code | :codex | :kiro`), and the CLI owns the loop, the tools, the
+conversation in one of four CLIs (`Loom.Agent.Backend` `kind ::
+:claude_code | :codex | :kiro | :antigravity`), and the CLI owns the loop, the tools, the
 context window, compaction and memory. This file is how each one is driven.
 
 Adapters: `Loom.Agent.Backend.ClaudeCode`, `Loom.Agent.Backend.Codex` (with
-`Loom.Agent.Codex.Server`), `Loom.Agent.Backend.Kiro`. Loom's own structure is
-in [architecture.md](architecture.md).
+`Loom.Agent.Codex.Server`), `Loom.Agent.Backend.Kiro`,
+`Loom.Agent.Backend.Antigravity`; the two ACP adapters share `Loom.Agent.Acp`
+(the wire, text blocks, tool cards). Loom's own structure is in
+[architecture.md](architecture.md).
 
 "Measured" means observed against the real CLI, not read from its docs:
 Claude Code 2.1.296 (profiles and model switching on 2.1.300), Codex 0.162.1,
 kiro-cli 3.2.0 with its v3 engine (items marked 3.3.0 were re-measured on
 3.3.0). Kiro's `_kiro/…`, `_session/…` and `_meta.kiro` extensions are not part
 of ACP and not documented, so they are the part most likely to change.
+Antigravity: agy 1.5.21 (§3.5); its `_meta.antigravity` system prompt is
+advertised in `initialize` but not documented either.
 
 ## 1. The contract
 
@@ -37,20 +41,20 @@ the session numbers them and is the only writer of `events.jsonl`.
 
 Header fields per backend:
 
-| | Claude Code | Codex | Kiro |
-|---|---|---|---|
-| conversation id | `cc_session_id` (a v4 UUID Loom mints) | `codex_thread_id` | `kiro_session_id` (`sess_…`, from `session/new`) |
-| other | `cc_cwd`, `cc_started`, `cc_profile`, `model` | `codex_turn_id`, `codex_profile`, `model` | `kiro_cwd`, `model` |
+| | Claude Code | Codex | Kiro | Antigravity |
+|---|---|---|---|---|
+| conversation id | `cc_session_id` (a v4 UUID Loom mints) | `codex_thread_id` | `kiro_session_id` (`sess_…`, from `session/new`) | `agy_session_id` (a UUID, from `session/new`) |
+| other | `cc_cwd`, `cc_started`, `cc_profile`, `model` | `codex_turn_id`, `codex_profile`, `model` | `kiro_cwd`, `model` | `agy_cwd`, `model` |
 
 ## 2. Process model
 
-| | Claude Code | Codex | Kiro |
-|---|---|---|---|
-| process | one `claude -p` per session | one `codex app-server` for all sessions | one `kiro-cli acp` per session |
-| spawned | first turn after start or release | at Loom boot | first turn after start or release |
-| idle release | yes | no-op | yes |
-| size | ~275 MB, +~2 MB per turn | ~24 MB total | ~580 MB (108 MB Rust relay + 475 MB Node engine) plus MCP servers |
-| conversation store | `~/.claude/projects/<cwd-slug>/<uuid>.jsonl` | `<codexHome>` rollouts | `~/.kiro/sessions` |
+| | Claude Code | Codex | Kiro | Antigravity |
+|---|---|---|---|---|
+| process | one `claude -p` per session | one `codex app-server` for all sessions | one `kiro-cli acp` per session | one `agy acp` per session |
+| spawned | first turn after start or release | at Loom boot | first turn after start or release | first turn after start or release |
+| idle release | yes | no-op | yes | yes |
+| size | ~275 MB, +~2 MB per turn | ~24 MB total | ~580 MB (108 MB Rust relay + 475 MB Node engine) plus MCP servers | ~185 MB idle, ~240 MB with a session open, ~280 MB after a few turns (one Go process) |
+| conversation store | `~/.claude/projects/<cwd-slug>/<uuid>.jsonl` | `<codexHome>` rollouts | `~/.kiro/sessions` | `~/.gemini/antigravity-cli/conversations` |
 
 **Claude Code.** The cold start is paid once per session, so the process is
 kept between turns:
@@ -111,9 +115,11 @@ kill; the `exit_status` that still arrives is swallowed.
 | `LOOM_CLAUDE_CLI` | `claude` | CC executable, looked up on `PATH` |
 | `LOOM_CODEX_CLI` | `codex` | Codex executable |
 | `LOOM_KIRO_CLI` | `kiro-cli` | Kiro executable (also `chat --list-models`) |
+| `LOOM_AGY_CLI` | `agy` | Antigravity executable (also `agy models`) |
 | `LOOM_WORKSPACE` | `$HOME` | cwd of new sessions (all three) |
 | `LOOM_KIRO_MODEL` | unset (`auto`) | model a new Kiro session starts on |
-| `LOOM_IDLE_RELEASE_MINUTES` | `5` | idle release, CC and Kiro |
+| `LOOM_AGY_MODEL` | unset (agy's default) | model a new Antigravity session starts on |
+| `LOOM_IDLE_RELEASE_MINUTES` | `5` | idle release, CC, Kiro and Antigravity |
 | `LOOM_HOME` | `~/.loom` | where profiles live (§10) |
 
 A missing CC or Kiro executable fails the turn (`could not find the `…`
@@ -122,7 +128,7 @@ credentials.
 
 Every child gets `Loom.ChildEnv.port_env/1`: Loom's own variables are unset
 (`SECRET_KEY_BASE LOOM_PASSWORD PHX_SERVER PHX_HOST PORT LOOM_BIND LOOM_HOME
-LOOM_CLAUDE_CLI LOOM_CODEX_CLI LOOM_KIRO_CLI LOOM_WORKSPACE BINDIR ROOTDIR EMU
+LOOM_CLAUDE_CLI LOOM_CODEX_CLI LOOM_KIRO_CLI LOOM_AGY_CLI LOOM_WORKSPACE BINDIR ROOTDIR EMU
 PROGNAME` and every `RELEASE_*`), and a release's own directories are removed
 from `PATH`. A port only adds to the parent's environment, so dropped
 variables are passed as `false`. Everything else passes through. stderr is not
@@ -204,6 +210,64 @@ unless `noReplay` (none with it). Frames before `:ready`, and any marked
 `_meta.kiro.agentSubtaskId` (a sub-agent's) are dropped too; its result
 reaches the main agent as the sub-agent tool's output.
 
+### 3.5 Antigravity: ACP
+
+`agy acp --dangerously-skip-permissions`, run in `agy_cwd`: the same ACP as
+Kiro, without Kiro's extensions. A Go binary in front of Google's servers;
+the account is the one `agy` was logged in with (a Google login, cached;
+`GEMINI_API_KEY` with `modelProvider: gemini` also works). Handshake phases
+as for Kiro (§3.4):
+
+1. `initialize {protocolVersion: 1, clientCapabilities: {fs: {readTextFile:
+   false, writeTextFile: false}, terminal: false}, clientInfo: {name: "loom",
+   version}}`. The reply advertises `sessionCapabilities` resume, load,
+   list, close and `_meta.antigravity.systemPrompt.append: true`.
+2. `session/new {cwd, mcpServers: [], _meta: {antigravity: {systemPrompt:
+   {append: <instructions>}}}}`, or `session/resume` with `sessionId` and the
+   same `_meta`. Resume does not replay the conversation (`session/load`
+   does, as user_message_chunk / tool_call / agent_message_chunk frames
+   before its reply). A resume that fails opens a new session. Both replies
+   carry `models.currentModelId`, the model the session opened on.
+3. `session/set_model {sessionId, modelId}` if the composer's model differs
+   from what the session runs on.
+4. `session/prompt {sessionId, prompt: [{type: "text", text}]}`.
+
+Measured on 1.5.21:
+
+- **Instructions.** A codeword given only in `systemPrompt.append` was
+  answered, also after `session/resume` in a new process.
+- **Models** are model and thinking level in one id, as `agy models` prints
+  them (`id<TAB>label`, default first): `gemini-4-neon-high`, …,
+  `claude-opus-5-5-high`. Whatever the account is offered is offered in
+  Loom, Claude included (it was listed for `clientInfo` `loom`, though the
+  docs name only some IDEs). `set_model` takes effect on the next prompt and
+  is echoed as `config_option_update`.
+- **Steering.** A second `session/prompt` during a turn: the first replies
+  `end_turn` at once without usage, the model follows the new message in the
+  same stream, and the second prompt's reply ends the turn. So `steer/2` is a
+  prompt, and the turn waits on the newest one.
+- **Cancel.** `session/cancel` → the prompt replies `stopReason:
+  "cancelled"`.
+- **Permissions.** Without the flag, a shell command asks
+  `session/request_permission` (options `allow` allow_once / `deny`
+  reject_once). With it, nothing asks; a request that comes anyway is
+  answered allow-once.
+- **Updates.** `agent_message_chunk`; `agent_thought_chunk`, often with no
+  text (thinking hidden), sometimes a summary; `tool_call` /
+  `tool_call_update` with ACP's `kind`, `title`, `rawInput`, `status`
+  (pending → in_progress → completed) and `rawOutput {output, exit_code}`,
+  plus agy's own `name` (`run_command`) and `args`; `usage_update {used,
+  size}` (size 1 048 576 for Gemini, 1 000 000 for Claude);
+  `session_info_update {title}`; `available_commands_update`.
+- **Timing.** `initialize` + `session/new` ~1 s; `session/resume` ~1 s; a
+  one-line answer 2–3 s, a shell tool turn ~8 s.
+- **Updates to agy itself.** Every start spawns a background updater unless
+  the directory holding the binary is not writable ("not fully accessible …
+  skipping update" in its log). `settings.json` has no key for it and
+  `AGY_CLI_DISABLE_AUTO_UPDATE` does not stop it. Keeping the binary in a
+  read-only directory (a symlink on `PATH`) keeps the version Loom was
+  measured against.
+
 ## 4. Instructions
 
 `Loom.Agent.Instructions.for_session/2` builds one text per backend (where the
@@ -217,7 +281,9 @@ conversation, so it is rebuilt on every start and restore and given again:
   `thread/resume`: at restore, before the next turn after an app-server
   respawn or reload, and on the retry after a stale writer lock is cleared
   (§9.3), which resends the identical params.
-- **Kiro:** ACP has no system-prompt slot. Each session gets a Kiro agent,
+- **Antigravity:** `_meta.antigravity.systemPrompt.append` on `session/new`
+  and every `session/resume` (§3.5).
+- **Kiro:** ACP itself has no system-prompt slot. Each session gets a Kiro agent,
   `~/.kiro/agents/loom-<id>.md`, written (via a `.tmp` rename) before every
   spawn and removed by `stop/1`:
 

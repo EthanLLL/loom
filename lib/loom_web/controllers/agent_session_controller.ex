@@ -10,8 +10,8 @@ defmodule LoomWeb.AgentSessionController do
 
   # POST /api/agents — start a session.
   #
-  # `backend` is required: `claude_code`, `codex` or `kiro`. There is no default,
-  # because the choice is permanent — the conversation lives in that engine's
+  # `backend` is required: `claude_code`, `codex`, `kiro` or `antigravity`.
+  # There is no default, because the choice is permanent — the conversation lives in that engine's
   # own store, so switching later would mean abandoning the history. Better to
   # make the caller say which one than to quietly pick for them.
   #
@@ -99,7 +99,7 @@ defmodule LoomWeb.AgentSessionController do
     conn
     |> put_status(:unprocessable_entity)
     |> json(%{
-      error: "`backend` must be \"claude_code\", \"codex\" or \"kiro\"",
+      error: "`backend` must be \"claude_code\", \"codex\", \"kiro\" or \"antigravity\"",
       given: given
     })
   end

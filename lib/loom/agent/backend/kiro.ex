@@ -81,9 +81,9 @@ defmodule Loom.Agent.Backend.Kiro do
 
   require Logger
 
+  alias Loom.Agent.Acp
   alias Loom.Agent.Backend
   alias Loom.Agent.Backend.ClaudeCode
-  alias Loom.Agent.Jsonl
 
   @protocol_version 1
 
@@ -186,10 +186,10 @@ defmodule Loom.Agent.Backend.Kiro do
 
   @impl Backend
   def steer(%{phase: :ready, prompt_id: id} = handle, text) when is_integer(id) do
-    message_id = "loom-steer-" <> random_id()
+    message_id = "loom-steer-" <> Acp.random_id()
 
     handle =
-      request(
+      Acp.request(
         handle,
         "_session/steer",
         %{
@@ -212,7 +212,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
   @impl Backend
   def interrupt(%{phase: :ready, prompt_id: id} = handle) when is_integer(id) do
-    notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
+    Acp.notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
     Process.send_after(self(), {:kiro_timer, handle.port, :cancel, id}, @cancel_grace_ms)
     {:ok, %{handle | interrupted?: true}}
   end
@@ -306,7 +306,7 @@ defmodule Loom.Agent.Backend.Kiro do
       handle = %{
         handle
         | port: port,
-          os_pid: os_pid(port),
+          os_pid: Acp.os_pid(port),
           buffer: "",
           phase: :initializing,
           requests: %{},
@@ -317,7 +317,7 @@ defmodule Loom.Agent.Backend.Kiro do
       }
 
       {:ok,
-       request(
+       Acp.request(
          handle,
          "initialize",
          %{
@@ -329,7 +329,7 @@ defmodule Loom.Agent.Backend.Kiro do
              # request, and allow-once reaches the model as "yes".
              "_meta" => %{"kiro" => %{"userInput" => true}}
            },
-           "clientInfo" => %{"name" => "loom", "version" => version()}
+           "clientInfo" => %{"name" => "loom", "version" => Acp.version()}
          },
          :initialize
        )}
@@ -341,7 +341,7 @@ defmodule Loom.Agent.Backend.Kiro do
   # waiting; the engine answers requests in order (measured).
   defp select_agent(handle) do
     handle
-    |> request(
+    |> Acp.request(
       "session/set_mode",
       %{"sessionId" => handle.session_id, "modeId" => agent_name(handle.loom_id)},
       :set_mode
@@ -357,7 +357,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
   defp apply_model(handle) do
     handle
-    |> request(
+    |> Acp.request(
       "session/set_config_option",
       %{
         "sessionId" => handle.session_id,
@@ -427,44 +427,9 @@ defmodule Loom.Agent.Backend.Kiro do
 
   # ── Wire ──────────────────────────────────────────────────────────────────
 
-  defp request(handle, method, params, tag) do
-    id = handle.next_id
-    write(handle, %{"jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params})
-    %{handle | next_id: id + 1, requests: Map.put(handle.requests, id, tag)}
-  end
-
-  defp notify(handle, method, params) do
-    write(handle, %{"jsonrpc" => "2.0", "method" => method, "params" => params})
-  end
-
-  defp respond(handle, id, outcome) do
-    message =
-      case outcome do
-        {:ok, result} ->
-          %{"jsonrpc" => "2.0", "id" => id, "result" => result}
-
-        {:error, code, msg} ->
-          %{"jsonrpc" => "2.0", "id" => id, "error" => %{"code" => code, "message" => msg}}
-      end
-
-    write(handle, message)
-  end
-
-  defp write(handle, message) do
-    # A CLI that exits at once can close the port before the first write; the
-    # `exit_status` on its way says why.
-    try do
-      Port.command(handle.port, Jsonl.line(message))
-    rescue
-      ArgumentError -> :closed
-    end
-
-    handle
-  end
-
   defp send_work(handle, {:prompt, text}) do
     handle =
-      request(
+      Acp.request(
         handle,
         "session/prompt",
         %{
@@ -481,7 +446,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
   defp send_work(handle, :compact) do
     handle =
-      request(handle, "_kiro/session/compact", %{"sessionId" => handle.session_id}, :prompt)
+      Acp.request(handle, "_kiro/session/compact", %{"sessionId" => handle.session_id}, :prompt)
 
     started(handle)
   end
@@ -500,27 +465,13 @@ defmodule Loom.Agent.Backend.Kiro do
 
   @impl Backend
   def decode(%{port: port} = handle, {port, {:data, chunk}}) do
-    {lines, buffer} = Jsonl.split(handle.buffer <> chunk)
-
-    {handle, out} =
-      Enum.reduce(lines, {%{handle | buffer: buffer}, []}, fn line, {acc, out} ->
-        case Jason.decode(line) do
-          {:ok, message} ->
-            {acc, produced} = dispatch(acc, message)
-            {acc, out ++ produced}
-
-          {:error, _} ->
-            Logger.warning("Kiro: unparseable output line: #{String.slice(line, 0, 200)}")
-            {acc, out}
-        end
-      end)
-
+    {handle, out} = Acp.decode_chunk(handle, chunk, "Kiro", &dispatch/2)
     {:ok, handle, out}
   end
 
   # Died on its own: one we kill is forgotten first and falls to the clause below.
   def decode(%{port: port} = handle, {port, {:exit_status, status}}) do
-    {flushed, out} = close_block(handle)
+    {flushed, out} = Acp.close_block(handle)
     busy? = flushed.prompt_id != nil or flushed.pending != nil
 
     handle = %{
@@ -561,8 +512,8 @@ defmodule Loom.Agent.Backend.Kiro do
 
   def decode(%{port: port, prompt_id: id} = handle, {:kiro_timer, port, :compaction, id})
       when is_integer(id) do
-    notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
-    {handle, flushed} = close_block(handle)
+    Acp.notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
+    {handle, flushed} = Acp.close_block(handle)
 
     {:ok, %{handle | prompt_id: nil, steers: []},
      flushed ++ [{:event, :turn_failed, %{reason: compaction_reason(handle.compaction_error)}}]}
@@ -575,15 +526,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
   # A reply to something we asked.
   defp dispatch(handle, %{"id" => id} = message) when not is_map_key(message, "method") do
-    {tag, requests} = Map.pop(handle.requests, id)
-    handle = %{handle | requests: requests}
-
-    outcome =
-      case message do
-        %{"error" => error} when not is_nil(error) -> {:error, error}
-        _ -> {:ok, message["result"] || %{}}
-      end
-
+    {handle, tag, outcome} = Acp.pop_reply(handle, message)
     reply(handle, tag, id, outcome)
   end
 
@@ -624,7 +567,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
     case handle.session_id do
       nil -> {open_new(handle), []}
-      id -> {request(handle, "session/load", session_params(handle, id), :load), []}
+      id -> {Acp.request(handle, "session/load", session_params(handle, id), :load), []}
     end
   end
 
@@ -651,7 +594,7 @@ defmodule Loom.Agent.Backend.Kiro do
   # loaded. Nothing in it to lose: open a new one, as Codex's adapter does.
   defp reply(handle, :load, _id, {:error, error}) do
     Logger.warning(
-      "Kiro: cannot load session #{handle.session_id} (#{message_of(error)}); opening a new one"
+      "Kiro: cannot load session #{handle.session_id} (#{Acp.message_of(error)}); opening a new one"
     )
 
     {open_new(%{handle | session_id: nil}), []}
@@ -659,7 +602,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
   defp reply(handle, :prompt, id, outcome) when id == handle.prompt_id do
     {handle, running} = announce(handle)
-    {handle, flushed} = close_block(handle)
+    {handle, flushed} = Acp.close_block(handle)
     handle = %{handle | prompt_id: nil}
     {handle, out} = prompt_done(handle, outcome)
     {handle, running ++ flushed ++ out}
@@ -669,7 +612,7 @@ defmodule Loom.Agent.Backend.Kiro do
   defp reply(handle, :prompt, _id, _outcome), do: {handle, []}
 
   defp reply(handle, {:steer, message_id}, _id, {:error, error}) do
-    Logger.warning("Kiro: steer refused: #{message_of(error)}")
+    Logger.warning("Kiro: steer refused: #{Acp.message_of(error)}")
     # It was never queued, so do not resend it at the turn's end either; the
     # session will not know, which is the same loss Claude Code risks.
     {%{handle | steers: List.keydelete(handle.steers, message_id, 0)}, []}
@@ -691,20 +634,20 @@ defmodule Loom.Agent.Backend.Kiro do
   defp reply(handle, {:steer, _}, _id, {:ok, _}), do: {handle, []}
 
   defp reply(handle, :set_model, _id, {:error, error}) do
-    Logger.warning("Kiro: cannot select model: #{message_of(error)}")
+    Logger.warning("Kiro: cannot select model: #{Acp.message_of(error)}")
     {handle, []}
   end
 
   defp reply(handle, :set_model, _id, {:ok, _}), do: {handle, []}
 
   defp reply(handle, :set_mode, _id, {:error, error}) do
-    Logger.warning("Kiro: cannot select the session's agent: #{message_of(error)}")
+    Logger.warning("Kiro: cannot select the session's agent: #{Acp.message_of(error)}")
     {handle, []}
   end
 
   defp reply(handle, :set_mode, _id, {:ok, _}), do: {handle, []}
 
-  defp open_new(handle), do: request(handle, "session/new", session_params(handle, nil), :new)
+  defp open_new(handle), do: Acp.request(handle, "session/new", session_params(handle, nil), :new)
 
   @doc false
   # Public only so a test can see what new/load send.
@@ -769,7 +712,7 @@ defmodule Loom.Agent.Backend.Kiro do
 
   defp boot_failed(handle, step, error) do
     handle = teardown(%{handle | pending: nil})
-    {handle, [{:event, :turn_failed, %{reason: "kiro #{step} failed: #{message_of(error)}"}}]}
+    {handle, [{:event, :turn_failed, %{reason: "kiro #{step} failed: #{Acp.message_of(error)}"}}]}
   end
 
   defp prompt_done(%{interrupted?: true} = handle, _outcome) do
@@ -778,7 +721,7 @@ defmodule Loom.Agent.Backend.Kiro do
   end
 
   defp prompt_done(handle, {:error, error}) do
-    {%{handle | steers: []}, [{:event, :turn_failed, %{reason: message_of(error)}}]}
+    {%{handle | steers: []}, [{:event, :turn_failed, %{reason: Acp.message_of(error)}}]}
   end
 
   # Steers the turn ended without injecting: they become the next prompt, so
@@ -815,38 +758,20 @@ defmodule Loom.Agent.Backend.Kiro do
 
   # ── Engine requests ───────────────────────────────────────────────────────
 
-  defp answer(handle, id, "session/request_permission", params) do
-    options = params["options"] || []
-
-    choice =
-      Enum.find(options, &(&1["kind"] == "allow_once")) ||
-        Enum.find(options, &(&1["kind"] == "allow_always"))
-
-    case choice do
-      %{"optionId" => option} ->
-        respond(
-          handle,
-          id,
-          {:ok, %{"outcome" => %{"outcome" => "selected", "optionId" => option}}}
-        )
-
-      nil ->
-        Logger.warning("Kiro: permission request with no allow option: #{inspect(options)}")
-        respond(handle, id, {:ok, %{"outcome" => %{"outcome" => "cancelled"}}})
-    end
-  end
+  defp answer(handle, id, "session/request_permission", params),
+    do: Acp.allow(handle, id, params, "Kiro")
 
   defp answer(handle, id, "_kiro/userInput", params) do
     Logger.info(
       "Kiro asked the user: #{inspect(params["question"])}; answering that nobody is there"
     )
 
-    respond(handle, id, {:ok, %{"action" => "answered", "answer" => @no_user_input}})
+    Acp.respond(handle, id, {:ok, %{"action" => "answered", "answer" => @no_user_input}})
   end
 
   defp answer(handle, id, method, _params) do
     Logger.warning("Kiro: declining unexpected request #{method}")
-    respond(handle, id, {:error, -32601, "not supported by loom"})
+    Acp.respond(handle, id, {:error, -32601, "not supported by loom"})
   end
 
   # ── Session updates ───────────────────────────────────────────────────────
@@ -857,28 +782,11 @@ defmodule Loom.Agent.Backend.Kiro do
   defp update(handle, %{"sessionUpdate" => "agent_thought_chunk"} = u),
     do: chunk(handle, :thinking, u)
 
-  defp update(handle, %{"sessionUpdate" => "tool_call"} = u) do
-    {handle, flushed} = close_block(handle)
-    id = u["toolCallId"]
+  defp update(handle, %{"sessionUpdate" => "tool_call"} = u),
+    do: Acp.tool_call(handle, u, tool_name(u))
 
-    if Map.has_key?(handle.tools, id) do
-      {handle, out} = tool_progress(handle, u)
-      {handle, flushed ++ out}
-    else
-      name = tool_name(u)
-      handle = %{handle | tools: Map.put(handle.tools, id, name)}
-
-      out = [
-        {:delta, %{block_id: id, type: :tool_use_start, name: name, id: id}},
-        {:event, :tool_use, %{id: id, block_id: id, name: name, input: tool_input(u)}}
-      ]
-
-      {handle, out2} = tool_progress(handle, u)
-      {handle, flushed ++ out ++ out2}
-    end
-  end
-
-  defp update(handle, %{"sessionUpdate" => "tool_call_update"} = u), do: tool_progress(handle, u)
+  defp update(handle, %{"sessionUpdate" => "tool_call_update"} = u),
+    do: Acp.tool_progress(handle, u, tool_name(u))
 
   defp update(handle, %{"sessionUpdate" => "session_info_update"} = u) do
     info(handle, get_in(u, ["_meta", "kiro"]) || %{})
@@ -972,148 +880,16 @@ defmodule Loom.Agent.Backend.Kiro do
 
   defp failure_detail(_value, _depth), do: nil
 
-  # ── Text blocks ───────────────────────────────────────────────────────────
+  # ── Text blocks and tools ─────────────────────────────────────────────────
 
-  # ACP chunks carry no block id. Kiro's `_meta.kiro.replayId` names the
-  # message a chunk belongs to; a change of kind or of replayId starts a new
-  # block, and anything else (a tool call, the end of the turn) closes it.
-  defp chunk(handle, type, update) do
-    text = get_in(update, ["content", "text"])
-
-    if is_binary(text) do
-      key = get_in(update, ["_meta", "kiro", "replayId"])
-
-      {handle, closed} =
-        case handle.block do
-          %{type: ^type, key: ^key} -> {handle, []}
-          nil -> {handle, []}
-          _other -> close_block(handle)
-        end
-
-      {handle, opened} =
-        case handle.block do
-          nil ->
-            # Random rather than counted: a counter restarts with the process
-            # and would reuse ids the transcript already holds.
-            id = "kiro." <> random_id()
-
-            {%{handle | block: %{id: id, type: type, key: key, text: ""}},
-             [{:delta, %{block_id: id, type: :block_start, block_type: type}}]}
-
-          _ ->
-            {handle, []}
-        end
-
-      block = handle.block
-
-      {%{handle | block: %{block | text: block.text <> text}},
-       closed ++ opened ++ [{:delta, %{block_id: block.id, type: type, chunk: text}}]}
-    else
-      {handle, []}
-    end
-  end
-
-  defp close_block(%{block: nil} = handle), do: {handle, []}
-
-  defp close_block(%{block: block} = handle) do
-    kind = if block.type == :thinking, do: :thinking, else: :assistant_text
-
-    {%{handle | block: nil},
-     [
-       {:delta, %{block_id: block.id, type: :block_end}},
-       {:event, kind, %{block_id: block.id, text: block.text}}
-     ]}
-  end
-
-  # ── Tools ─────────────────────────────────────────────────────────────────
-
-  defp tool_progress(handle, u) do
-    id = u["toolCallId"]
-
-    case u["status"] do
-      status when status in ["completed", "failed"] ->
-        name = Map.get(handle.tools, id) || tool_name(u)
-
-        {%{handle | tools: Map.put(handle.tools, id, name)},
-         [
-           {:event, :tool_result,
-            %{
-              id: id,
-              name: name,
-              status: if(status == "failed", do: :error, else: :ok),
-              output: tool_output(u)
-            }}
-         ]}
-
-      _ ->
-        # The v2 engine streams a running command's output as content; v3
-        # sends only the final result.
-        case content_text(u["content"]) do
-          "" -> {handle, []}
-          text -> {handle, [{:delta, %{block_id: id, type: :tool_output, chunk: text}}]}
-        end
-    end
-  end
+  # Kiro's `_meta.kiro.replayId` names the message a chunk belongs to: a
+  # change of it starts a new block, as a change of kind does.
+  defp chunk(handle, type, update),
+    do: Acp.chunk(handle, type, update, get_in(update, ["_meta", "kiro", "replayId"]), "kiro")
 
   defp tool_name(u) do
-    get_in(u, ["_meta", "kiro", "toolName"]) || kind_name(u["kind"]) || u["title"] || "tool"
+    get_in(u, ["_meta", "kiro", "toolName"]) || Acp.kind_name(u["kind"]) || u["title"] || "tool"
   end
-
-  defp kind_name("execute"), do: "shell"
-  defp kind_name("read"), do: "read"
-  defp kind_name("edit"), do: "edit"
-  defp kind_name("delete"), do: "delete"
-  defp kind_name("move"), do: "move"
-  defp kind_name("search"), do: "search"
-  defp kind_name("fetch"), do: "fetch"
-  defp kind_name(_kind), do: nil
-
-  defp tool_input(u) do
-    input = u["rawInput"]
-
-    input =
-      if is_map(input), do: Map.drop(input, ["__tool_use_purpose"]), else: %{"input" => input}
-
-    case u["title"] do
-      title when is_binary(title) -> Map.put_new(input, "description", title)
-      _ -> input
-    end
-  end
-
-  defp tool_output(u) do
-    case content_text(u["content"]) do
-      "" -> raw_output(u["rawOutput"])
-      text -> text
-    end
-  end
-
-  defp raw_output(nil), do: ""
-  defp raw_output(text) when is_binary(text), do: text
-  defp raw_output(%{"message" => message}) when is_binary(message), do: message
-  defp raw_output(%{"output" => output}) when is_binary(output), do: output
-
-  defp raw_output(%{"items" => items}) when is_list(items) do
-    Enum.map_join(items, "\n", fn
-      %{"Json" => %{"stdout" => out} = json} -> out <> (json["stderr"] || "")
-      %{"Text" => text} when is_binary(text) -> text
-      other -> inspect(other)
-    end)
-  end
-
-  defp raw_output(other), do: Jason.encode!(other)
-
-  defp content_text(list) when is_list(list) do
-    list
-    |> Enum.map(fn
-      %{"type" => "content", "content" => %{"text" => text}} when is_binary(text) -> text
-      %{"type" => "diff", "path" => path} -> "edited #{path}"
-      %{"text" => text} when is_binary(text) -> text
-      _ -> ""
-    end)
-    |> Enum.join()
-  end
-
-  defp content_text(_), do: ""
 
   # ── Context ───────────────────────────────────────────────────────────────
 
@@ -1163,43 +939,10 @@ defmodule Loom.Agent.Backend.Kiro do
 
   # ── Misc ──────────────────────────────────────────────────────────────────
 
-  defp message_of(%{"message" => _, "data" => %{"errorType" => type}} = error)
-       when is_binary(type) do
-    message_of(Map.delete(error, "data")) <> " (#{type})"
-  end
-
-  defp message_of(%{"message" => message} = error) do
-    case error["data"] do
-      %{"message" => detail} when is_binary(detail) -> "#{message}: #{detail}"
-      detail when is_binary(detail) -> "#{message}: #{detail}"
-      _ -> message
-    end
-  end
-
-  defp message_of(other) when is_binary(other), do: other
-  defp message_of(other), do: inspect(other)
-
-  defp executable do
-    configured = Application.get_env(:loom, Loom.Agent, [])[:kiro_cli] || "kiro-cli"
-
-    case System.find_executable(configured) do
-      nil -> {:error, "could not find the `#{configured}` executable on PATH"}
-      path -> {:ok, path}
-    end
-  end
-
-  defp os_pid(port) do
-    case Port.info(port, :os_pid) do
-      {:os_pid, pid} -> pid
-      nil -> nil
-    end
-  end
+  defp executable,
+    do: Acp.executable(Application.get_env(:loom, Loom.Agent, [])[:kiro_cli] || "kiro-cli")
 
   defp default_cwd do
     Application.get_env(:loom, Loom.Agent, [])[:workspace] || System.user_home!()
   end
-
-  defp version, do: Application.spec(:loom, :vsn) |> to_string()
-
-  defp random_id, do: :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)
 end

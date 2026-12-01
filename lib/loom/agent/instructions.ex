@@ -1,9 +1,10 @@
 defmodule Loom.Agent.Instructions do
   @moduledoc """
   What Loom tells the backend on top of its own system prompt: CC's
-  `--append-system-prompt`, Codex's `developerInstructions`. Given at every
-  spawn and resume, since no backend keeps it. Kiro has no such slot; it gets
-  the text as the body of a per-session Kiro agent (`Loom.Agent.Backend.Kiro`).
+  `--append-system-prompt`, Codex's `developerInstructions`, Antigravity's
+  `_meta.antigravity.systemPrompt.append`. Given at every spawn and resume,
+  since no backend keeps it. Kiro has no such slot; it gets the text as the
+  body of a per-session Kiro agent (`Loom.Agent.Backend.Kiro`).
 
   In order: where the agent is (Loom, how it is built, where its source is),
   this session's id and directory, why nothing may outlive a turn, how to read
@@ -21,7 +22,7 @@ defmodule Loom.Agent.Instructions do
   @source Path.expand("../../..", __DIR__)
 
   @doc "The text for session `id`, whose backend is `backend`."
-  def for_session(id, backend) when backend in [:claude_code, :codex, :kiro] do
+  def for_session(id, backend) when backend in [:claude_code, :codex, :kiro, :antigravity] do
     dir = Store.session_dir(id)
     output = Store.output_dir(id)
 
@@ -92,6 +93,11 @@ defmodule Loom.Agent.Instructions do
       "ACP JSON-RPC over stdin/stdout, one process per session."
   end
 
+  defp runs_you(:antigravity) do
+    "Loom runs you as Google Antigravity: the `agy acp` agent behind an Erlang port, " <>
+      "ACP JSON-RPC over stdin/stdout, one process per session."
+  end
+
   # Kiro's engine refuses any file-tool write under `.kiro/settings`, with no
   # prompt and no override (measured). Its
   # own CLI is the sanctioned way to change the MCP config.
@@ -106,6 +112,19 @@ defmodule Loom.Agent.Instructions do
     `kiro-cli mcp add --help`). Don't write those files any other way. A new \
     or changed server loads only when Loom starts a fresh kiro-cli, so then \
     ask the user to send /reload.
+    """
+  end
+
+  # agy's updater replaces its own binary unless the directory it lives in is
+  # read-only, and an update is the user's to make.
+  defp config(:antigravity) do
+    """
+
+    ## Antigravity's own install
+
+    The agy binary sits in a read-only directory on purpose: that is what keeps \
+    its auto-updater off. Don't make it writable or run `agy update` unless the \
+    user asks for an update.
     """
   end
 

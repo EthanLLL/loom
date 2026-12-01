@@ -6,7 +6,8 @@ defmodule Loom.Agent do
   @doc """
   Start a new agent session (or return the existing one for `id`).
 
-  `:backend` is required and permanent: `:claude_code`, `:codex` or `:kiro`. The
+  `:backend` is required and permanent: `:claude_code`, `:codex`, `:kiro` or
+  `:antigravity`. The
   conversation lives in that engine's own store, so there is nothing to migrate
   if it changes.
   """
@@ -38,7 +39,7 @@ defmodule Loom.Agent do
 
   @doc """
   `new_session/3` with its arguments in a JSON file — `{"title", "prompt"}`,
-  optionally `"backend": "codex"` or `"kiro"` — for programs: an app's job hands work to
+  optionally `"backend": "codex"`, `"kiro"` or `"antigravity"` — for programs: an app's job hands work to
   an agent with `bin/loom rpc 'Loom.Agent.new_session_file("…")'`. Text spliced
   into rpc code instead would run any `\#{…}` in it as Elixir.
   """
@@ -50,6 +51,7 @@ defmodule Loom.Agent do
         case req["backend"] do
           "codex" -> :codex
           "kiro" -> :kiro
+          "antigravity" -> :antigravity
           _ -> :claude_code
         end
 
@@ -169,7 +171,7 @@ defmodule Loom.Agent do
   Every session is told to let its backend process go (now if idle, after its
   turn if not), which is what Claude Code needs: the next turn starts a fresh
   `claude --resume`, and the same for Kiro (`session/load` in a fresh
-  `kiro-cli acp`). Codex has one shared app-server, which restarts itself once
+  `kiro-cli acp`) and Antigravity (`session/resume` in a fresh `agy acp`). Codex has one shared app-server, which restarts itself once
   no codex turn is running. Fire and forget: nothing waits on either.
   """
   def reload_backends do

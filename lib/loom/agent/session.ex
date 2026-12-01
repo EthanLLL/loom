@@ -34,7 +34,7 @@ defmodule Loom.Agent.Session do
 
   ## The backend is kept warm, then let go
 
-  Claude Code holds a ~275 MB process, Kiro ~500 MB, so that later turns skip a
+  Claude Code holds a ~275 MB process, Kiro ~500 MB, Antigravity ~280 MB, so that later turns skip a
   cold start of about 4 s. That is worth paying while someone is working and
   pure waste once they walk away, so a timer releases it after
   `LOOM_IDLE_RELEASE_MINUTES` (default 5) with no turn. The conversation is
@@ -270,6 +270,7 @@ defmodule Loom.Agent.Session do
       cc_profile: Keyword.get(opts, :profile),
       codex_profile: Keyword.get(opts, :profile),
       kiro_cwd: Keyword.get(opts, :cwd),
+      agy_cwd: Keyword.get(opts, :cwd),
       instructions: Instructions.for_session(id, backend)
     }
   end

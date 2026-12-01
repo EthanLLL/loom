@@ -46,6 +46,10 @@ config :loom, Loom.Agent,
   kiro_cli: System.get_env("LOOM_KIRO_CLI") || "kiro-cli",
   # The model a new Kiro session starts on, e.g. claude-opus-5.5; unset, `auto`.
   kiro_model: System.get_env("LOOM_KIRO_MODEL"),
+  agy_cli: System.get_env("LOOM_AGY_CLI") || "agy",
+  # The model a new Antigravity session starts on, an id `agy models` lists
+  # (e.g. gemini-4-neon-high); unset, agy's default.
+  agy_model: System.get_env("LOOM_AGY_MODEL"),
   # Working directory for new sessions. Sessions have no project root of their
   # own: which project is being worked on is a fact in the conversation, and
   # the model composes absolute paths from it.

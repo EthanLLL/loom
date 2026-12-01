@@ -24,7 +24,7 @@ import { useNativeSettings } from "./Settings"
 import { NativeTerminals } from "./Terminals"
 
 const ACTIVE_KEY = "loom_native_session"
-const BACKENDS: AgentBackend[] = ["claude_code", "codex", "kiro"]
+const BACKENDS: AgentBackend[] = ["claude_code", "codex", "kiro", "antigravity"]
 
 /**
  * The iOS app's main web view (native.ts): one conversation, chosen by the

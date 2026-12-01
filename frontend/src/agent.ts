@@ -494,7 +494,7 @@ export function buildTimeline(t: Transcript): TimelineItem[] {
           key,
           kind: "notice",
           text:
-            "reload: Claude Code and Kiro restart on their next turn, Codex once no Codex turn is running",
+            "reload: Claude Code, Kiro and Antigravity restart on their next turn, Codex once no Codex turn is running",
         })
         break
 

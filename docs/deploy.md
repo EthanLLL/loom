@@ -18,8 +18,8 @@ Required:
 - Node.js and pnpm, to build the frontend. Not needed at run time, except by
   agents that use them.
 - At least one agent CLI, installed and logged in: `claude` (Claude Code),
-  `codex` (Codex) or `kiro-cli` (Kiro). Each is optional; install the ones
-  you will use.
+  `codex` (Codex), `kiro-cli` (Kiro) or `agy` (Antigravity). Each is
+  optional; install the ones you will use.
 
 Optional:
 
@@ -113,6 +113,20 @@ service's `PATH`, and log in as the user Loom runs as:
 
   with `KIRO_API_KEY=…` in that file, mode 0600. An API key in the
   environment wins over a login.
+- **Antigravity** (`agy`): run `agy` once and sign in with Google; on a
+  machine without a browser it prints a URL to open elsewhere and takes the
+  code back. The Google account's country must be one Antigravity serves.
+  agy updates itself in the background on every start unless the directory
+  holding its binary is not writable, so keep it in one that isn't and link
+  it onto `PATH`:
+
+  ```sh
+  mkdir -p ~/.local/share/agy/bin
+  mv ~/.local/bin/agy ~/.local/share/agy/bin/agy
+  ln -s ~/.local/share/agy/bin/agy ~/.local/bin/agy
+  chmod 555 ~/.local/share/agy/bin
+  # to update on purpose: chmod u+w ~/.local/share/agy/bin && agy update && chmod 555 ~/.local/share/agy/bin
+  ```
 
 Claude Code and Codex sessions can also use profiles: another provider or key
 per session, as files in `~/.loom/profiles/claude_code/<name>.json` and
@@ -146,11 +160,13 @@ Optional:
 | `PHX_HOST` | `localhost` | The public hostname. Recorded only; nothing checks it. |
 | `LOOM_HOME` | `~/.loom` | Loom's state (§12). Outside the release, which a deploy replaces. |
 | `LOOM_WORKSPACE` | the user's home | Working directory of new sessions. |
-| `LOOM_IDLE_RELEASE_MINUTES` | `5` | How long a session keeps its Claude Code or Kiro process after its last turn. A whole number above 0. |
+| `LOOM_IDLE_RELEASE_MINUTES` | `5` | How long a session keeps its Claude Code, Kiro or Antigravity process after its last turn. A whole number above 0. |
 | `LOOM_CLAUDE_CLI` | `claude` | The Claude Code binary: a name on `PATH`, an absolute path or a wrapper. |
 | `LOOM_CODEX_CLI` | `codex` | The same, for Codex. |
 | `LOOM_KIRO_CLI` | `kiro-cli` | The same, for Kiro. |
 | `LOOM_KIRO_MODEL` | Kiro's `auto` | The model a new Kiro session starts on, an id from `kiro-cli chat --list-models`. |
+| `LOOM_AGY_CLI` | `agy` | The same, for Antigravity. |
+| `LOOM_AGY_MODEL` | agy's default | The model a new Antigravity session starts on, an id from `agy models`. |
 | `LOOM_APPS_PORT` | `5000` | The port Caddy serves the apps on, at `LOOM_BIND`. |
 | `LOOM_APPS_URL` | `http://localhost:<LOOM_APPS_PORT>` | The apps' public origin, e.g. `https://apps.example.com` (§7). Unset, apps work on this machine only. |
 
@@ -180,8 +196,8 @@ rel/deploy.sh --build
    binaries into `priv/node/`; installs the one for this machine as
    `~/.local/bin/loom-node`, the CLI agents call; and copies `node/SKILL.md`
    as the `loom-nodes` skill.
-4. Copies every `skills/*/SKILL.md` into `~/.claude/skills`, `~/.codex/skills`
-   and `~/.kiro/skills`. These paths are fixed; they do not follow
+4. Copies every `skills/*/SKILL.md` into `~/.claude/skills`, `~/.codex/skills`,
+   `~/.kiro/skills` and `~/.gemini/config/skills`. These paths are fixed; they do not follow
    `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
 5. `mix release --path _build/prod/rel/loom.next --overwrite`.
 

@@ -1,6 +1,6 @@
 defmodule Loom.Agent.Backend do
   @moduledoc """
-  The agent engine behind one session: Claude Code, Codex or Kiro.
+  The agent engine behind one session: Claude Code, Codex, Kiro or Antigravity.
 
   Loom does not run an agent loop of its own. A session binds to one backend
   conversation for life and this module is the only thing that knows how to talk
@@ -54,6 +54,10 @@ defmodule Loom.Agent.Backend do
       conversation comes back with `session/load`. See
       `Loom.Agent.Backend.Kiro`.
 
+    * **Antigravity** is Kiro's shape again: one `agy acp` per session,
+      released on idle, back with `session/resume`. See
+      `Loom.Agent.Backend.Antigravity`.
+
   So `handle` is opaque, and `decode/2` — not a port message pattern in the
   session — is what turns backend output into events. A session forwards any
   message it does not recognise; the backend claims what is its own and returns
@@ -76,7 +80,7 @@ defmodule Loom.Agent.Backend do
   """
 
   @typedoc "Which engine a session is bound to. Chosen at creation, never changed."
-  @type kind :: :claude_code | :codex | :kiro
+  @type kind :: :claude_code | :codex | :kiro | :antigravity
 
   @typedoc """
   Backend-private state. Holds whatever identifies the live conversation and any
@@ -242,7 +246,7 @@ defmodule Loom.Agent.Backend do
       config :loom, Loom.Agent, backends: %{claude_code: MyStub}
   """
   @spec impl(kind) :: module()
-  def impl(kind) when kind in [:claude_code, :codex, :kiro] do
+  def impl(kind) when kind in [:claude_code, :codex, :kiro, :antigravity] do
     configured = Application.get_env(:loom, Loom.Agent, [])[:backends] || %{}
     Map.get(configured, kind, default_impl(kind))
   end
@@ -250,6 +254,7 @@ defmodule Loom.Agent.Backend do
   defp default_impl(:claude_code), do: Loom.Agent.Backend.ClaudeCode
   defp default_impl(:codex), do: Loom.Agent.Backend.Codex
   defp default_impl(:kiro), do: Loom.Agent.Backend.Kiro
+  defp default_impl(:antigravity), do: Loom.Agent.Backend.Antigravity
 
   @doc """
   Parse a persisted or user-supplied backend name.
@@ -259,10 +264,11 @@ defmodule Loom.Agent.Backend do
   lives in that engine's own store, so there is nothing to migrate).
   """
   @spec parse(term()) :: {:ok, kind} | :error
-  def parse(kind) when kind in [:claude_code, :codex, :kiro], do: {:ok, kind}
+  def parse(kind) when kind in [:claude_code, :codex, :kiro, :antigravity], do: {:ok, kind}
   def parse("claude_code"), do: {:ok, :claude_code}
   def parse("codex"), do: {:ok, :codex}
   def parse("kiro"), do: {:ok, :kiro}
+  def parse("antigravity"), do: {:ok, :antigravity}
   def parse(_other), do: :error
 
   @doc "Human-facing label for the session list."
@@ -270,6 +276,7 @@ defmodule Loom.Agent.Backend do
   def label(:claude_code), do: "Claude Code"
   def label(:codex), do: "Codex"
   def label(:kiro), do: "Kiro"
+  def label(:antigravity), do: "Antigravity"
 
   @doc "The label, naming the profile when the session has one."
   @spec label(kind, String.t() | nil) :: String.t()

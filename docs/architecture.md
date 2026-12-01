@@ -2,8 +2,8 @@
 
 Loom is a single-user lobby for cloud agents. Every device connects to the same
 session; state lives on the server and on disk; the agent is Claude Code,
-Codex or Kiro. Protocol details are in [backends.md](backends.md), deployment in
-[deploy.md](deploy.md). This document covers the server.
+Codex, Kiro or Antigravity. Protocol details are in [backends.md](backends.md),
+deployment in [deploy.md](deploy.md). This document covers the server.
 
 ## 1. Non-goals
 
@@ -20,7 +20,7 @@ Codex or Kiro. Protocol details are in [backends.md](backends.md), deployment in
 
 ```
 Loom.Agent.Session        one process per session, restart: :transient
-  ├─ Loom.Agent.Backend   adapter behaviour (ClaudeCode, Codex, Kiro)
+  ├─ Loom.Agent.Backend   adapter behaviour (ClaudeCode, Codex, Kiro, Antigravity)
   ├─ Loom.Agent.Store     meta.json + events.jsonl
   └─ PubSub "agent:<id>"  events and deltas
 ```
@@ -51,10 +51,11 @@ and the parked messages go out with the new one.
 | steer rejected | queue | `:queued` |
 | `:interrupted` | queue + new message, start a turn | `:started` |
 
-All three backends take a message mid-turn: Claude Code at the next
-tool-result boundary, Codex by `turn/steer`, Kiro by `_session/steer`; a
-message typed while Kiro is still booting is merged into the prompt it has
-not yet sent. The queue holds only messages typed while interrupted and
+All four backends take a message mid-turn: Claude Code at the next
+tool-result boundary, Codex by `turn/steer`, Kiro by `_session/steer`,
+Antigravity by a second `session/prompt` that takes the turn over; a message
+typed while Kiro or Antigravity is still booting is merged into the prompt it
+has not yet sent. The queue holds only messages typed while interrupted and
 rejected steers (Codex's `expectedTurnId` mismatch, or no Kiro turn to
 steer); it is persisted.
 
@@ -67,7 +68,8 @@ event saying why.
 
 ### 2.4 Idle release, `/reload` and `/cron`
 
-A Claude Code process is ~275 MB, a Kiro one ~500 MB, so each session lets its
+A Claude Code process is ~275 MB, a Kiro one ~500 MB, an Antigravity one
+~280 MB, so each session lets its
 backend process go after `LOOM_IDLE_RELEASE_MINUTES` (default 5) with no turn;
 the next turn pays a cold start of about 4 s. The conversation is unaffected,
 being in the backend's own store. For Codex, whose app-server is shared, it is
@@ -76,7 +78,8 @@ a no-op.
 `/reload` and `/cron` are Loom's own commands, never sent to a backend; only a
 message that is exactly the command counts. `/reload` tells every session to
 let its backend process go, now if idle or at turn end, so the next turn is a
-fresh `claude --resume` (or `session/load` in a fresh `kiro-cli acp`) with new
+fresh `claude --resume` (or `session/load` in a fresh `kiro-cli acp`,
+`session/resume` in a fresh `agy acp`) with new
 settings, MCP servers and skills. The shared Codex app-server restarts once no
 Codex turn is running and reattaches threads silently
 ([backends.md §2](backends.md)). `/cron` lists the jobs (§2.5).
@@ -130,7 +133,8 @@ stay on Loom's side.
   422. It is kept in the header and
   announced in the transcript (`:model_changed`). No fallback model, so who
   answered is always visible. A new Kiro session starts on `LOOM_KIRO_MODEL`
-  (unset, `auto`).
+  (unset, `auto`), an Antigravity one on `LOOM_AGY_MODEL` (unset, agy's
+  default).
 - **Profiles.** Another provider or key for one session, fixed at creation
   like the backend (`profile` on `POST /api/agents`); `GET /api/profiles`
   lists them with their backend. `$LOOM_HOME/profiles/claude_code/<name>.json`
@@ -141,7 +145,8 @@ stay on Loom's side.
   and an edit applies at the next spawn or resume.
 
 Every spawn's system prompt (CC `--append-system-prompt`, Codex
-`developerInstructions`, Kiro a per-session agent file,
+`developerInstructions`, Kiro a per-session agent file, Antigravity
+`_meta.antigravity.systemPrompt.append`,
 [backends.md §4](backends.md)), from `Loom.Agent.Instructions`, one text per
 backend, says, in order:
 that it runs inside Loom, how Loom is built and where its source is; the
@@ -150,15 +155,16 @@ restarts on deploys, so background jobs, subagents and timers die with the
 turn, and subagents run in the foreground even when a plugin says otherwise,
 work meant to outlive it going through Loom (the `sessions` and `cron`
 skills); how to read many images; for Kiro, that its MCP config is changed
-with `kiro-cli mcp`, not by writing files; and the `output/` directory and
+with `kiro-cli mcp`, not by writing files; for Antigravity, that its binary
+is kept in a read-only directory to keep its updater off; and the `output/` directory and
 canvas convention.
 
 The image guidance differs. Claude Code is told a request is capped at about
 32 MB and every image read rides along in every later one: up to 20 in total
 it reads them directly, beyond that (or 5 or more in one message) it hands
 them to foreground `sonnet` subagents that transcribe them into
-`files/transcripts/`, and past 40 it asks the user to `/compact`. Codex and
-Kiro are only told to write down what each image shows as they go and work
+`files/transcripts/`, and past 40 it asks the user to `/compact`. Codex,
+Kiro and Antigravity are only told to write down what each image shows as they go and work
 from those notes.
 
 ## 3. Client protocol
