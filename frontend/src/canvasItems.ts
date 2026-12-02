@@ -99,8 +99,8 @@ export function itemForPath(path: string): CanvasItem | null {
 
 /**
  * What clicking an output card opens: a directory with an `index.html` is a
- * page, a previewable file is itself, and anything else is `null` — downloaded
- * instead (a directory without a page, as a zip).
+ * page, a previewable file is itself, and anything else is `null` — found in
+ * the file tree instead (a directory without a page) or downloaded.
  */
 export function itemForOutput(entry: OutputFile): CanvasItem | null {
   if (entry.kind === "dir") {

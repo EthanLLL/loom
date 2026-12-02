@@ -167,6 +167,7 @@ export function NativeMain() {
           session={active}
           // The canvas is the app's other web view; it is told through here.
           onOpenCanvas={(item) => post({ canvas: { session: active.id, item } })}
+          onRevealFolder={(path) => post({ reveal: { session: active.id, path } })}
           onFilesChanged={(outputs) => post({ files: { session: active.id, outputs } })}
           // No bar: the app draws its own. The composer is the app's too.
           composer={({ session, transcript, busy, attachments, send, interrupt }) => (

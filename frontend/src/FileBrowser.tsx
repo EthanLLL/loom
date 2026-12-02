@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, ArrowRight01Icon, BrowserIcon, Download04Icon, File01Icon, FileScriptIcon, FileTextIcon, Folder01Icon, FolderOpenIcon, Image01Icon, MoreHorizontalIcon, MusicNote01Icon, Video01Icon, Xls01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   deleteAgentOutputOrAttachment,
   downloadAgentOutput,
@@ -46,11 +46,15 @@ type Node = {
  *
  * A row's menu renames it or deletes it (after asking). Either one is
  * reported by `onMoved`, so the canvas can follow what it shows.
+ *
+ * `reveal` names an output folder to find: it and every folder above it are
+ * unfolded, its row is scrolled to and marked until another row is clicked.
  */
 export function FileBrowser({
   sessionId,
   rev,
   current,
+  reveal = null,
   onOpen,
   onMoved,
 }: {
@@ -58,6 +62,7 @@ export function FileBrowser({
   rev: number
   // What the canvas shows, as `source:path`, so its row can be marked.
   current: string | null
+  reveal?: { path: string; at: number } | null
   onOpen: (item: CanvasItem) => void
   onMoved: (source: Section, from: string, to: string | null) => void
 }) {
@@ -72,6 +77,27 @@ export function FileBrowser({
   const [asking, setAsking] = useState<{ key: string; section: Section; node: Node } | null>(
     null,
   )
+  // The row `reveal` pointed at, marked until another is clicked.
+  const [spot, setSpot] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!reveal) return
+    const parts = reveal.path.split("/")
+    const keys = parts.map((_, i) => `output:${parts.slice(0, i + 1).join("/")}`)
+    setUnfolded((s) => new Set([...s, ...keys]))
+    setSpot(keys[keys.length - 1])
+  }, [reveal])
+
+  // Scrolled to once its row is there: the tree may still be loading, or
+  // listing again for the turn that made the folder.
+  useEffect(() => {
+    if (!spot) return
+    const row = [...(box.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].find(
+      (el) => el.dataset.row === spot,
+    )
+    row?.scrollIntoView({ block: "nearest" })
+  }, [spot, tree, reveal])
 
   useEffect(() => {
     let live = true
@@ -102,6 +128,7 @@ export function FileBrowser({
     })
 
   const open = (section: Section, node: Node) => {
+    setSpot(null)
     if (node.children) {
       const key = `${section}:${node.path}`
       fold(key, !unfolded.has(key))
@@ -152,13 +179,15 @@ export function FileBrowser({
       const page = isDir && node.children!.some((c) => c.name === "index.html" && !c.children)
       const icon = isDir ? (unfoldedHere ? FolderOpenIcon : Folder01Icon) : iconFor(node.name)
       // The row of what is shown, or the folded directory hiding it.
-      const shown =
-        current === `${section}:${node.path}` ||
-        (isDir && !unfoldedHere && !!current?.startsWith(`${section}:${node.path}/`))
       const key = `${section}:${node.path}`
+      const shown =
+        spot === key ||
+        current === key ||
+        (isDir && !unfoldedHere && !!current?.startsWith(`${key}/`))
       const row = (
         <div
           key={key}
+          data-row={key}
           className={
             "group/row mx-1.5 flex min-h-7.5 cursor-pointer items-center gap-1.5 rounded-md pr-1 hover:bg-muted pointer-coarse:min-h-[44px]" +
             (shown ? " bg-muted font-medium text-foreground" : "")
@@ -234,7 +263,7 @@ export function FileBrowser({
     })
 
   return (
-    <div className="absolute inset-0 overflow-auto pt-1 pb-8 font-sans text-sm pointer-coarse:text-base">
+    <div ref={box} className="absolute inset-0 overflow-auto pt-1 pb-8 font-sans text-sm pointer-coarse:text-base">
       {asking && (
         <Confirm
           title={`Delete ${asking.node.name}?`}

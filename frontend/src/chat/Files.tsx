@@ -15,7 +15,6 @@ import {
   attachmentUrl,
   blobUrl,
   downloadAgentOutput,
-  downloadAgentZip,
   downloadAttachment,
   isThumbnail,
   outputUrl,
@@ -195,10 +194,11 @@ export function OutputFiles({ files, more }: { files: OutputFile[]; more: number
 /**
  * One output. A click shows it in the canvas when the browser can (a page, an
  * image, a video, a PDF, text), and downloads it otherwise; a directory with no
- * page downloads as a zip. The canvas has its own download button.
+ * page is found in the canvas's file tree, unfolded, where each of its files
+ * opens and the folder downloads as a zip.
  */
 function OutputCard({ file }: { file: OutputFile }) {
-  const { sessionId, openCanvas } = useChat()
+  const { sessionId, openCanvas, revealFolder } = useChat()
   const [state, setState] = useState<Fetch>("idle")
   const dir = file.kind === "dir"
   const name = file.path.split("/").pop() ?? file.path
@@ -207,7 +207,7 @@ function OutputCard({ file }: { file: OutputFile }) {
   const download = () => {
     if (state === "busy") return
     setState("busy")
-    ;(dir ? downloadAgentZip(sessionId, file.path) : downloadAgentOutput(sessionId, file.path)).then(
+    downloadAgentOutput(sessionId, file.path).then(
       () => setState("idle"),
       (e: Error) => setState({ error: e.message }),
     )
@@ -229,8 +229,8 @@ function OutputCard({ file }: { file: OutputFile }) {
       image={!dir && isThumbnail(file.content_type) ? blobUrl(outputUrl(sessionId, file.path)) : null}
       busy={state === "busy"}
       error={typeof state === "object" ? state.error : null}
-      title={`${item ? "Show" : dir ? "Download as a zip:" : "Download"} ${file.path} · ${what}`}
-      onClick={item ? () => openCanvas(item) : download}
+      title={`${item ? "Show" : dir ? "Find in the files:" : "Download"} ${file.path} · ${what}`}
+      onClick={item ? () => openCanvas(item) : dir ? () => revealFolder(file.path) : download}
     />
   )
 }

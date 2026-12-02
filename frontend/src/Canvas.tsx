@@ -34,8 +34,9 @@ import { PaneButton, PaneHead, PaneNote, PaneTitle } from "./Pane"
  * NERDTree sits beside a buffer. The button at the head's left end folds it
  * away; whether it is shown is remembered across sessions and reloads. On a
  * phone there is no room for both, so the tree covers the view while it is
- * open and folds itself once something is picked. The iOS app lists the
- * files natively instead (`tree` false; ios/Pane.tsx).
+ * open and folds itself once something is picked. A folder card in the chat
+ * opens the tree on that folder (`reveal`). The iOS app lists the files
+ * natively instead (`tree` false; ios/Pane.tsx).
  */
 export function Canvas({
   sessionId,
@@ -48,6 +49,7 @@ export function Canvas({
   onToggleMaximized,
   treeOpen,
   onTreeOpen,
+  reveal = null,
   onMoved,
   tree = true,
 }: {
@@ -63,6 +65,8 @@ export function Canvas({
   // Desktop only, and kept by the app.
   treeOpen: boolean
   onTreeOpen: (open: boolean) => void
+  // An output folder to unfold and point at in the tree, and when it was asked.
+  reveal?: { path: string; at: number } | null
   // A file renamed or deleted from the tree; see `FileBrowser`.
   onMoved: (source: "output" | "files", from: string, to: string | null) => void
   tree?: boolean
@@ -76,6 +80,11 @@ export function Canvas({
   const [phoneTree, setPhoneTree] = useState(false)
   const showTree = tree && (narrow ? phoneTree || !item : treeOpen)
   const toggleTree = () => (narrow ? setPhoneTree(!showTree) : onTreeOpen(!treeOpen))
+
+  // On a phone the tree has to come up over the view to be seen.
+  useEffect(() => {
+    if (reveal) setPhoneTree(true)
+  }, [reveal])
 
   const itemKey = item ? `${item.source ?? "output"}:${item.path}` : null
   const pick = (picked: CanvasItem) => {
@@ -179,6 +188,7 @@ export function Canvas({
               sessionId={sessionId}
               rev={filesRev}
               current={itemKey}
+              reveal={reveal}
               onOpen={pick}
               onMoved={onMoved}
             />

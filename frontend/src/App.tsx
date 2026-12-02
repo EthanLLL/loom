@@ -210,6 +210,15 @@ function App() {
   // Bumped when the active session's files may have changed, so the canvas's
   // file browser lists them again.
   const [filesRev, setFilesRev] = useState(0)
+  // A folder card clicked: the canvas opens on its file tree, the folder
+  // unfolded and pointed at. `at` makes a second click on the same folder
+  // point again.
+  const [reveal, setReveal] = useState<{ sessionId: string; path: string; at: number } | null>(null)
+  const revealFolder = (sessionId: string, path: string) => {
+    setReveal({ sessionId, path, at: Date.now() })
+    setTreeOpen(true)
+    setSide("canvas")
+  }
   // PTY session ids, top to bottom in the right-hand column.
   const [ptyIds, setPtyIds] = useState<string[]>([])
   // The device each one runs on, for those not on this server.
@@ -496,6 +505,7 @@ function App() {
               key={active.id}
               session={active}
               onOpenCanvas={(item) => openCanvas(active.id, item)}
+              onRevealFolder={(path) => revealFolder(active.id, path)}
               onFilesChanged={(outputs) => {
                 setFilesRev((n) => n + 1)
                 refreshCanvas(active.id, outputs)
@@ -555,6 +565,7 @@ function App() {
             onToggleMaximized={toggleFull}
             treeOpen={treeOpen}
             onTreeOpen={setTreeOpen}
+            reveal={active && reveal?.sessionId === active.id ? reveal : null}
             onMoved={(source, from, to) => active && followCanvas(active.id, source, from, to)}
           />
         </div>

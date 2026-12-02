@@ -25,6 +25,7 @@ export type ChatParts = {
 type Props = {
   session: AgentInfo
   onOpenCanvas: (item: CanvasItem) => void
+  onRevealFolder: (path: string) => void
   // A turn left outputs (their top-level paths), or a message brought
   // attachments (no paths).
   onFilesChanged: (outputs: string[]) => void
@@ -41,12 +42,15 @@ type Props = {
  * transcript from its channel and the attachments on their way — and hands
  * each part what it needs.
  */
-export function Chat({ session, onOpenCanvas, onFilesChanged, header, composer }: Props) {
+export function Chat({ session, onOpenCanvas, onRevealFolder, onFilesChanged, header, composer }: Props) {
   // The app passes a fresh function each render; reaching it through a ref
   // keeps what the transcript sees stable, so its memoised entries stay put.
   const openRef = useRef(onOpenCanvas)
   openRef.current = onOpenCanvas
   const openCanvas = useCallback((item: CanvasItem) => openRef.current(item), [])
+  const revealRef = useRef(onRevealFolder)
+  revealRef.current = onRevealFolder
+  const revealFolder = useCallback((path: string) => revealRef.current(path), [])
 
   const { transcript, joinError, submit, interrupt, dropQueued, rename } = useAgent(
     session.id,
@@ -71,8 +75,8 @@ export function Chat({ session, onOpenCanvas, onFilesChanged, header, composer }
   const items = useMemo(() => foldTools(buildTimeline(transcript), busy), [transcript, busy])
 
   const scope = useMemo<ChatScope>(
-    () => ({ sessionId: session.id, openCanvas, answer: submit }),
-    [session.id, openCanvas, submit],
+    () => ({ sessionId: session.id, openCanvas, revealFolder, answer: submit }),
+    [session.id, openCanvas, revealFolder, submit],
   )
   // `output/…` links in a reply open in the canvas or download; see markdown.tsx.
   const renderOutput = useCallback(
