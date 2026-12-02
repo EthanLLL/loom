@@ -8,6 +8,7 @@ import { QueuePanel } from "./chat/QueuePanel"
 import { Timeline } from "./chat/Timeline"
 import { OutputLink } from "./outputLink"
 import { native } from "./native"
+import { useVisible } from "./push"
 import { useAgent } from "./useAgent"
 import { useAttachments, useFileDrop, type Attachments } from "./useAttachments"
 
@@ -29,6 +30,9 @@ type Props = {
   // A message to show, as a search hit names it: scrolled to and marked.
   // `at` makes the same hit picked twice a second jump.
   focus?: { seq: number; at: number } | null
+  // Whether the conversation is in front of the user, the page being
+  // visible aside: not under a maximized column, a drawer or the app's list.
+  looking?: boolean
   // A turn left outputs (their top-level paths), or a message brought
   // attachments (no paths).
   onFilesChanged: (outputs: string[]) => void
@@ -45,7 +49,16 @@ type Props = {
  * transcript from its channel and the attachments on their way — and hands
  * each part what it needs.
  */
-export function Chat({ session, onOpenCanvas, onRevealFolder, focus, onFilesChanged, header, composer }: Props) {
+export function Chat({
+  session,
+  onOpenCanvas,
+  onRevealFolder,
+  focus,
+  looking = true,
+  onFilesChanged,
+  header,
+  composer,
+}: Props) {
   // The app passes a fresh function each render; reaching it through a ref
   // keeps what the transcript sees stable, so its memoised entries stay put.
   const openRef = useRef(onOpenCanvas)
@@ -55,7 +68,7 @@ export function Chat({ session, onOpenCanvas, onRevealFolder, focus, onFilesChan
   revealRef.current = onRevealFolder
   const revealFolder = useCallback((path: string) => revealRef.current(path), [])
 
-  const { transcript, joinError, submit, interrupt, dropQueued, rename, loadEarlier, fillGap, reach } = useAgent(
+  const { transcript, joinError, submit, interrupt, dropQueued, rename, seen, loadEarlier, fillGap, reach } = useAgent(
     session.id,
     (event) => {
       if (event.kind === "output_files") {
@@ -86,6 +99,15 @@ export function Chat({ session, onOpenCanvas, onRevealFolder, focus, onFilesChan
   }, [focus, joined, reach])
 
   const busy = isBusy(transcript)
+
+  // Read once a turn has ended in front of the user, or when they come back
+  // to one that ended while they were away. Mid-turn there is nothing to
+  // read yet, so a streaming reply sends nothing.
+  const visible = useVisible()
+  const lastSeq = transcript.lastSeq
+  useEffect(() => {
+    if (visible && looking && !busy && lastSeq > 0) seen(lastSeq)
+  }, [visible, looking, busy, lastSeq, seen])
   // Kept while the transcript is: the timeline follows the end whenever the
   // items change, so a fresh array on every render (the app's keys re-render
   // it) would pull it back down just after `gg` or `k` scrolled it up.

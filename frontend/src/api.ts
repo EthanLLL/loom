@@ -360,6 +360,9 @@ export type AgentInfo = {
   context_tokens: number
   context_window: number | null
   turns: number
+  // A turn ended (or was stopped) that no device has had on screen since.
+  // Older servers do not send it.
+  unread?: boolean
   // Orders summaries from the lobby channel: the higher one is newer.
   seq: number
 }

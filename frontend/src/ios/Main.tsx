@@ -85,6 +85,7 @@ export function NativeMain() {
           // message would otherwise redraw the app's whole list.
           active: Math.floor((s.last_active_at ?? s.created_at) / 60_000) * 60_000,
           queued: s.queued,
+          unread: s.unread === true,
         })),
         apps,
       },
@@ -101,6 +102,10 @@ export function NativeMain() {
     setActiveId(str(session))
     setFocus({ sessionId: str(session), seq, at: Date.now() })
   })
+  // Whether the conversation is on screen rather than under the app's list
+  // or one of its pages. Builds from before it say nothing: always.
+  const [looking, setLooking] = useState(true)
+  useNativeAction("looking", (value) => setLooking(value !== false))
   // The profiles New session offers. Files on the server, added by hand or by
   // the agent with nothing to announce them, so read again whenever the app
   // comes back to the front.
@@ -177,6 +182,7 @@ export function NativeMain() {
           onOpenCanvas={(item) => post({ canvas: { session: active.id, item } })}
           onRevealFolder={(path) => post({ reveal: { session: active.id, path } })}
           focus={focus?.sessionId === active.id ? focus : null}
+          looking={looking}
           onFilesChanged={(outputs) => post({ files: { session: active.id, outputs } })}
           // No bar: the app draws its own. The composer is the app's too.
           composer={({ session, transcript, busy, attachments, send, interrupt }) => (

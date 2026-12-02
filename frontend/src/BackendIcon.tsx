@@ -2,13 +2,20 @@ import { useId } from "react"
 import type { AgentBackend } from "./api"
 
 /**
+ * What a session's row shows of it: at rest, its agent at work, or a turn
+ * finished that nobody has looked at yet. Only Claude Code is drawn for each
+ * so far; the others show their one mark in all three.
+ */
+export type IconState = "idle" | "running" | "unread"
+
+/**
  * Which engine runs a conversation, as its own mark: Claude Code's pixel
  * critter, Codex's cloud with a prompt, Kiro's ghost and Antigravity's arch (lobe-icons; the
  * arch's colour version is a dozen blurred blobs, so here its shape in Google's colours). The
  * binding is permanent and they behave differently, so the chat's header always says which one
  * it is.
  */
-export function BackendIcon({ backend }: { backend: AgentBackend }) {
+export function BackendIcon({ backend, state = "idle" }: { backend: AgentBackend; state?: IconState }) {
   const gradient = useId()
 
   if (backend === "kiro") {
@@ -56,14 +63,67 @@ export function BackendIcon({ backend }: { backend: AgentBackend }) {
     )
   }
 
+  return <ClaudeCode state={state} />
+}
+
+// Claude Code's critter, as drawn for each state: idle as it stands, running
+// with arms and feet swinging, unread over a coffee that steams. Pixels on a
+// 16 × 16 grid, the critter from row 3 down (the room above is the steam's).
+const RUN_A =
+  "M2 3h12v2h-12zM2 5h3v2h-3zM6 5h6v2h-6zM13 5h1v2h-1zM0 7h16v2h-16zM2 9h12v2h-12zM3 11h1v1h-1zM5 11h1v1h-1zM10 11h1v1h-1zM12 11h1v1h-1zM2 12h1v1h-1zM5 12h1v1h-1zM9 12h1v1h-1zM12 12h1v1h-1z"
+const RUN_B =
+  "M2 3h12v2h-12zM0 5h5v2h-5zM6 5h6v2h-6zM13 5h3v2h-3zM2 7h12v4h-12zM3 11h1v1h-1zM5 11h1v1h-1zM10 11h1v1h-1zM12 11h1v1h-1zM3 12h1v1h-1zM6 12h1v1h-1zM10 12h1v1h-1zM13 12h1v1h-1z"
+const COFFEE: [string, string][] = [
+  [
+    "#D97757",
+    "M2 3h12v2h-12zM2 5h2v1h-2zM5 5h5v1h-5zM2 6h1v1h-1zM4 6h1v1h-1zM6 6h4v1h-4zM0 7h10v2h-10zM15 7h1v1h-1zM14 8h2v1h-2zM2 9h12v2h-12zM3 11h1v2h-1zM5 11h1v2h-1zM10 11h1v2h-1zM12 11h1v2h-1z",
+  ],
+  ["#6F4325", "M10 5h4v1h-4z"],
+  ["#FFFFFF", "M10 6h3v3h-3zM14 6h1v2h-1z"],
+  ["#D9D3CB", "M13 6h1v3h-1z"],
+]
+const STEAM = "#A89F94"
+
+function ClaudeCode({ state }: { state: IconState }) {
+  if (state === "idle") {
+    return (
+      <svg className="backend-icon size-[18px] shrink-0" viewBox="0 -3 16 16" role="img" aria-label="Claude Code">
+        <title>Claude Code</title>
+        <path
+          fill="#D97757"
+          fillRule="evenodd"
+          d="M2 0h12v4h2v2h-2v2h-1v2h-1v-2h-1v2h-1v-2h-4v2h-1v-2h-1v2h-1v-2h-1v-2h-2v-2h2zM4 2v2h1v-2zM11 2v2h1v-2z"
+        />
+      </svg>
+    )
+  }
+
+  const label = state === "running" ? "Claude Code, working" : "Claude Code, finished and unread"
   return (
-    <svg className="backend-icon size-[18px] shrink-0" viewBox="0 -3 16 16" role="img" aria-label="Claude Code">
-      <title>Claude Code</title>
-      <path
-        fill="#D97757"
-        fillRule="evenodd"
-        d="M2 0h12v4h2v2h-2v2h-1v2h-1v-2h-1v2h-1v-2h-4v2h-1v-2h-1v2h-1v-2h-1v-2h-2v-2h2zM4 2v2h1v-2zM11 2v2h1v-2z"
-      />
+    <svg
+      className="backend-icon frames size-[18px] shrink-0"
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label={label}
+      // A step, then the next: the walk brisk, the steam slow.
+      style={{ "--frame": state === "running" ? "640ms" : "1600ms" } as React.CSSProperties}
+    >
+      <title>{label}</title>
+      {state === "running" ? (
+        <>
+          <path className="frame-a" fill="#D97757" d={RUN_A} />
+          <path className="frame-b" fill="#D97757" d={RUN_B} />
+        </>
+      ) : (
+        <>
+          {COFFEE.map(([fill, d]) => (
+            <path key={fill} fill={fill} d={d} />
+          ))}
+          <path className="frame-a" fill={STEAM} d="M12 1h1v1h-1zM11 2h1v1h-1z" />
+          <path className="frame-b" fill={STEAM} d="M11 1h1v1h-1zM12 2h1v1h-1z" />
+        </>
+      )}
     </svg>
   )
 }

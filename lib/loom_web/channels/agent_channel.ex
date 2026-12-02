@@ -6,6 +6,8 @@ defmodule LoomWeb.AgentChannel do
   Client → server:
     - "submit"    : %{"text" => _, "client_msg_id" => _, "files" => [%{"path" => _}]}
     - "interrupt" : %{}
+    - "seen"      : %{"seq" => _}, the newest event this device has had on
+                    screen; no reply. See `Loom.Agent.Session.seen/2`.
 
   Server → client:
     - "event" : one transcript event, `%{seq:, at:, kind:, payload:}`
@@ -88,6 +90,11 @@ defmodule LoomWeb.AgentChannel do
       :ok -> {:reply, :ok, socket}
       {:error, reason} -> {:reply, {:error, %{reason: to_string(reason)}}, socket}
     end
+  end
+
+  def handle_in("seen", %{"seq" => seq}, socket) when is_integer(seq) do
+    Agent.seen(socket.assigns.session_id, seq)
+    {:noreply, socket}
   end
 
   # Pages of the transcript on disk, beyond what the session keeps in memory:

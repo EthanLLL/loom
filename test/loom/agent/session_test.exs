@@ -356,6 +356,55 @@ defmodule Loom.Agent.SessionTest do
     end
   end
 
+  describe "unread" do
+    test "a finished turn is unread until a device has seen its end" do
+      id = new_session()
+      refute Agent.info(id).unread
+      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.lobby_topic())
+
+      Agent.submit(id, "hello")
+      BackendStub.await_turn()
+      refute Agent.info(id).unread
+      finish_turn(id)
+
+      %{unread: true, seq: seq} = Agent.info(id)
+      assert_receive {:agent_summary, %{id: ^id, unread: true}}, 500
+
+      Agent.seen(id, seq - 1)
+      assert Agent.info(id).unread
+
+      Agent.seen(id, seq)
+      refute Agent.info(id).unread
+      assert_receive {:agent_summary, %{id: ^id, unread: false}}, 500
+    end
+
+    test "a stopped turn is unread too, and both survive a restart" do
+      id = new_session()
+      Agent.submit(id, "hello")
+      BackendStub.await_turn()
+      :ok = Agent.interrupt(id)
+      assert Agent.info(id).unread
+
+      Agent.stop_session(id)
+      {:ok, _} = Agent.restore_session(id)
+      %{unread: true, seq: seq} = Agent.info(id)
+
+      Agent.seen(id, seq)
+      Agent.stop_session(id)
+      {:ok, _} = Agent.restore_session(id)
+      refute Agent.info(id).unread
+    end
+
+    test "seeing past the end, or nothing new, changes nothing" do
+      id = new_session()
+      Agent.seen(id, 10_000)
+      Agent.submit(id, "hello")
+      BackendStub.await_turn()
+      finish_turn(id)
+      assert Agent.info(id).unread
+    end
+  end
+
   describe "switching the model" do
     test "records it, says so in the transcript, and keeps it across a restart" do
       id = new_session()

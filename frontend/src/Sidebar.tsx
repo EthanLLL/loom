@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/sidebar"
 import type { AgentBackend, AgentInfo } from "./api"
 import { listProfiles, type Profile } from "./api"
+import { BackendIcon } from "./BackendIcon"
 import { RenameInput } from "./Confirm"
 import { dirName, filed, ROOT } from "./directories"
 import { ago } from "./format"
@@ -315,7 +316,7 @@ export function Sidebar({
 export const WORKING = " text-muted-foreground shimmer"
 
 /**
- * One session: its name, shimmering while its agent works (as the step under
+ * One session: its backend's mark, at work or waiting to be read, its name, shimmering while its agent works (as the step under
  * way does in the conversation), anything queued, and how long ago it last
  * spoke; its menu at the end.
  */
@@ -357,6 +358,7 @@ function SessionRow({
           isActive={active}
           onClick={onSelect}
         >
+          <BackendIcon backend={s.backend} state={working ? "running" : s.unread ? "unread" : "idle"} />
           <span className={"min-w-0 flex-1 truncate" + (working ? WORKING : "")} title={s.status}>
             {title}
           </span>

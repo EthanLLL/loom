@@ -510,6 +510,8 @@ function App() {
               onOpenCanvas={(item) => openCanvas(active.id, item)}
               onRevealFolder={(path) => revealFolder(active.id, path)}
               focus={focus?.sessionId === active.id ? focus : null}
+              // On a phone the drawer and the column each cover the chat.
+              looking={!maximized && !(narrow && (drawerOpen || side !== null))}
               onFilesChanged={(outputs) => {
                 setFilesRev((n) => n + 1)
                 refreshCanvas(active.id, outputs)

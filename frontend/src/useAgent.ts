@@ -49,6 +49,8 @@ type Agent = {
   interrupt: () => void
   dropQueued: (index: number) => void
   rename: (title: string) => void
+  // The newest event this device has had on screen.
+  seen: (seq: number) => void
   // History beyond what the join brought, read from the server's file.
   loadEarlier: () => Promise<void>
   // From the side the reader comes from: below is the live end.
@@ -223,6 +225,11 @@ export function useAgent(
     channelRef.current?.push("drop_queued", { index })
   }, [])
 
+  // The newest event on screen; see `Loom.Agent.Session.seen/2`.
+  const seen = useCallback((seq: number) => {
+    channelRef.current?.push("seen", { seq })
+  }, [])
+
   const rename = useCallback((title: string) => {
     channelRef.current?.push("rename", { title })
   }, [])
@@ -274,5 +281,5 @@ export function useAgent(
     [history],
   )
 
-  return { transcript, joinError, submit, interrupt, dropQueued, rename, loadEarlier, fillGap, reach }
+  return { transcript, joinError, submit, interrupt, dropQueued, rename, seen, loadEarlier, fillGap, reach }
 }

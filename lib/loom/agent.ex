@@ -189,6 +189,7 @@ defmodule Loom.Agent do
   defdelegate rename(id, title), to: Session
   defdelegate move(id, directory), to: Session
   defdelegate set_model(id, model), to: Session
+  defdelegate seen(id, seq), to: Session
 
   @doc "The models a session of `kind` on `profile` can be switched to; see `Backend.models/1`."
   def models(kind, profile \\ nil), do: Loom.Agent.Backend.impl(kind).models(profile)

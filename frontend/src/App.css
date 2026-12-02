@@ -101,3 +101,34 @@ html.native-main #root {
 html.native-main {
   overflow-anchor: none;
 }
+
+/* A pixel icon's two frames (BackendIcon): the first for half of `--frame`,
+   the second for the rest, swapped without easing. Held on the first where
+   motion is unwanted. */
+.frames > .frame-a {
+  animation: frame-a var(--frame) step-end infinite;
+}
+.frames > .frame-b {
+  animation: frame-b var(--frame) step-end infinite;
+}
+@keyframes frame-a {
+  50% {
+    visibility: hidden;
+  }
+}
+@keyframes frame-b {
+  0% {
+    visibility: hidden;
+  }
+  50% {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frames > .frame-a {
+    animation: none;
+  }
+  .frames > .frame-b {
+    display: none;
+  }
+}

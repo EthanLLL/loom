@@ -164,6 +164,16 @@ defmodule Loom.Agent.Session do
   def set_model(id, model), do: GenServer.call(via(id), {:set_model, model})
 
   @doc """
+  The user has seen the conversation up to `seq`: a device has it open and in
+  front of them. A turn that ended after the last such `seq` leaves the session
+  unread (`unread` in its summary) until one comes in that covers it.
+
+  Said by the page with the conversation on screen, not by anything that only
+  submits: a turn asked for on a phone call is still waiting to be read.
+  """
+  def seen(id, seq), do: GenServer.cast(via(id), {:seen, seq})
+
+  @doc """
   Attach for replay. Returns the session's metadata plus every event after
   `since_seq` (pass 0 for the whole retained transcript).
   """
@@ -317,6 +327,8 @@ defmodule Loom.Agent.Session do
           context_tokens: meta[:context_tokens] || 0,
           context_window: meta[:context_window],
           turns: meta[:turns] || 0,
+          seen_seq: meta[:seen_seq] || 0,
+          ended_seq: meta[:ended_seq] || 0,
           logs: logs,
           outputs: outputs(id)
       }
@@ -408,6 +420,10 @@ defmodule Loom.Agent.Session do
       # outright; Claude Code carries it on `modelUsage`.
       context_window: nil,
       turns: 0,
+      # Unread is a turn that ended after what the user has seen: the seq of
+      # the last turn's end, and the newest seq a device has had on screen.
+      seen_seq: 0,
+      ended_seq: 0,
       # Timer that releases the warm backend process once nothing is happening.
       release_timer: nil,
       # `/reload` arrived mid-turn: let the backend go as soon as the turn ends.
@@ -535,6 +551,29 @@ defmodule Loom.Agent.Session do
     Phoenix.PubSub.broadcast(Loom.PubSub, Loom.Agent.lobby_topic(), {:agent_removed, state.id})
     {:stop, :normal, :ok, state}
   end
+
+  # The header is written only when this reads a turn's end, so a page sending
+  # one per event as a reply streams in costs a comparison. The newer seqs
+  # still reach the disk with the next header write.
+  @impl true
+  def handle_cast({:seen, seq}, state) when is_integer(seq) do
+    seq = min(seq, state.seq)
+
+    cond do
+      seq <= state.seen_seq ->
+        {:noreply, state}
+
+      unread?(state) and seq >= state.ended_seq ->
+        state = %{state | seen_seq: seq}
+        persist_meta(state)
+        {:noreply, state}
+
+      true ->
+        {:noreply, %{state | seen_seq: seq}}
+    end
+  end
+
+  def handle_cast({:seen, _seq}, state), do: {:noreply, state}
 
   # ── Backend output ──────────────────────────────────────────────────────
 
@@ -903,13 +942,27 @@ defmodule Loom.Agent.Session do
     if state.status == status do
       state
     else
+      previous = state.status
+
       state =
         emit(%{state | status: status}, :status, %{status: status, queued: length(state.queue)})
+        |> mark_ended(previous)
 
       persist_meta(state)
       state
     end
   end
+
+  # A turn's end, or one cut short (stopped, or by a restart), is what there
+  # is to read. Its status event is the seq that marks it.
+  defp mark_ended(state, previous) do
+    if state.status == :interrupted or
+         (state.status == :idle and previous in [:starting, :running]),
+       do: %{state | ended_seq: state.seq},
+       else: state
+  end
+
+  defp unread?(state), do: state.ended_seq > state.seen_seq
 
   # Queue changes are not status changes, but clients still have to see them —
   # a queued bubble has to stop looking pending once it goes out.
@@ -950,7 +1003,9 @@ defmodule Loom.Agent.Session do
       usage: state.usage,
       context_tokens: state.context_tokens,
       context_window: state.context_window,
-      turns: state.turns
+      turns: state.turns,
+      seen_seq: state.seen_seq,
+      ended_seq: state.ended_seq
     }
 
     # The handle is opaque, so the backend decides what identifies its
@@ -1002,6 +1057,8 @@ defmodule Loom.Agent.Session do
       context_tokens: state.context_tokens,
       context_window: state.context_window,
       turns: state.turns,
+      # A turn ended that nobody has looked at since; see `seen/2`.
+      unread: unread?(state),
       # Orders summaries: the lobby can deliver one that is older than the
       # list a client just joined with, and `seq` says which is newer.
       seq: state.seq
