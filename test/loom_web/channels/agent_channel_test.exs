@@ -260,4 +260,23 @@ defmodule LoomWeb.AgentChannelTest do
       assert_receive {:agent_event, ^id, %{kind: :status, payload: %{status: :starting}}}
     end
   end
+
+  describe "history" do
+    test "pages of the transcript on disk, either side of a seq", %{id: id} do
+      {:ok, _snapshot, socket} = attach(id)
+      for n <- 1..3, do: Agent.rename(id, "title #{n}")
+      _ = Agent.info(id)
+      {:ok, %{events: all}, _} = attach(id)
+      [a, b, c] = all |> Enum.filter(&(&1.kind == :renamed)) |> Enum.map(& &1.seq)
+
+      ref = push(socket, "history", %{"before" => c, "limit" => 2})
+      assert_reply ref, :ok, %{events: [%{seq: ^a}, %{seq: ^b}], more: _}
+
+      ref = push(socket, "history", %{"from" => b})
+      assert_reply ref, :ok, %{events: [%{seq: ^b}, %{seq: ^c} | _], more: false}
+
+      ref = push(socket, "history", %{"before" => "x"})
+      assert_reply ref, :error, %{reason: _}
+    end
+  end
 end

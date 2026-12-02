@@ -95,3 +95,9 @@ html.native-main #root {
   min-height: 100%;
   overflow: visible;
 }
+/* The timeline keeps its place by hand when history lands above
+   (chat/Timeline.tsx); a WebKit that anchors scrolling too would move it
+   twice. */
+html.native-main {
+  overflow-anchor: none;
+}

@@ -80,7 +80,13 @@ type PendingMessage = {
 export type Transcript = {
   events: AgentEvent[]
   lastSeq: number
+  // Events before the first one held are on the server, up to this seq;
+  // null once the start is held.
   truncatedBefore: number | null
+  // After a jump into history (a search hit), what was fetched around it and
+  // the live end are held with the stretch between them missing: seqs above
+  // `after` and below `before`. Filled as the reader scrolls into it.
+  gap: { after: number; before: number } | null
   streaming: StreamingBlock[]
   lastDeltaSeq: number
   toolStreams: ToolStream[]
@@ -99,6 +105,7 @@ export const emptyTranscript: Transcript = {
   events: [],
   lastSeq: 0,
   truncatedBefore: null,
+  gap: null,
   streaming: [],
   lastDeltaSeq: 0,
   toolStreams: [],
@@ -136,7 +143,9 @@ export function applySnapshot(
     usage: snapshot.meta.usage ?? null,
     turns: snapshot.meta.turns ?? 0,
     queue: snapshot.meta.queue ?? [],
-    truncatedBefore: snapshot.truncated_before,
+    // On a rejoin what is held decides: pages fetched since may reach further
+    // back than the server's own window.
+    truncatedBefore: previous?.events.length ? previous.truncatedBefore : snapshot.truncated_before,
   }
   return snapshot.events.reduce(applyEvent, base)
 }
@@ -202,6 +211,64 @@ function queueAfter(current: string[], event: AgentEvent): string[] {
   // A turn starting means the queue went out with it.
   if (event.kind === "status" && event.payload.status === "starting") return []
   return current
+}
+
+/** A page of history: events oldest first, and whether there are more past it. */
+export type HistoryPage = { events: AgentEvent[]; more: boolean }
+
+/** Earlier events, fetched as the reader scrolls up, put before what is held. */
+export function prependHistory(t: Transcript, page: HistoryPage): Transcript {
+  const first = t.events[0]?.seq ?? Infinity
+  const older = page.events.filter((e) => e.seq < first)
+  return {
+    ...t,
+    events: [...older, ...t.events],
+    truncatedBefore: page.more && older.length > 0 ? older[0].seq - 1 : null,
+  }
+}
+
+/**
+ * The stretch around a seq jumped to: `before` ends at it, `from` starts at
+ * it. Put ahead of the live end — joined to it if they meet, with a gap
+ * between if not. Anything fetched by an earlier jump goes.
+ */
+export function jumpTo(t: Transcript, before: HistoryPage, from: HistoryPage): Transcript {
+  const live = t.gap ? t.events.filter((e) => e.seq >= t.gap!.before) : t.events
+  const head = live[0]?.seq ?? Infinity
+  const fetched = [...before.events, ...from.events].filter((e) => e.seq < head)
+  if (fetched.length === 0) return t
+  const meets = !from.more || from.events.some((e) => e.seq >= head)
+  return {
+    ...t,
+    events: [...fetched, ...live],
+    truncatedBefore: before.more ? fetched[0].seq - 1 : null,
+    gap: meets || live.length === 0 ? null : { after: fetched[fetched.length - 1].seq, before: head },
+  }
+}
+
+/**
+ * The next page into the gap: from its top (`from` just past `after`) when
+ * the reader comes down to it, from its bottom (`before` its `before`) when
+ * they come up from the live end.
+ */
+export function fillGap(t: Transcript, page: HistoryPage, fromBelow: boolean): Transcript {
+  const gap = t.gap
+  if (!gap) return t
+  const inside = page.events.filter((e) => e.seq > gap.after && e.seq < gap.before)
+  const reached = fromBelow
+    ? page.events.some((e) => e.seq <= gap.after)
+    : page.events.some((e) => e.seq >= gap.before)
+  const closed = !page.more || reached || inside.length === 0
+  const at = t.events.findIndex((e) => e.seq >= gap.before)
+  return {
+    ...t,
+    events: [...t.events.slice(0, at), ...inside, ...t.events.slice(at)],
+    gap: closed
+      ? null
+      : fromBelow
+        ? { after: gap.after, before: inside[0].seq }
+        : { after: inside[inside.length - 1].seq, before: gap.before },
+  }
 }
 
 /**
@@ -353,6 +420,8 @@ export type TimelineItem =
   // The answer to `/cron`: every scheduled job, as of when it was typed.
   | { key: string; kind: "cron"; jobs: CronJob[] }
   | { key: string; kind: "error"; text: string }
+  // Where a jump left history unfetched; see `Transcript.gap`.
+  | { key: string; kind: "gap" }
   | {
       key: string
       kind: "turn"
@@ -375,9 +444,14 @@ export function buildTimeline(t: Transcript): TimelineItem[] {
   // rather than floating as a separate bubble.
   const toolIndex = new Map<string, number>()
 
+  let gapShown = false
   for (const event of t.events) {
     const p = event.payload
     const key = `e${event.seq}`
+    if (t.gap && !gapShown && event.seq >= t.gap.before) {
+      gapShown = true
+      items.push({ key: `gap${t.gap.after}-${t.gap.before}`, kind: "gap" })
+    }
 
     switch (event.kind) {
       case "user":

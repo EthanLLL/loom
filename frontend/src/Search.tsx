@@ -55,7 +55,8 @@ export function Search({
 }: {
   sessions: AgentInfo[]
   search: (q: string) => Promise<SearchHit[]>
-  onOpen: (id: string) => void
+  // A hit also names the message, to scroll to.
+  onOpen: (id: string, seq?: number) => void
   onClose: () => void
 }) {
   const [q, setQ] = useState("")
@@ -105,7 +106,7 @@ export function Search({
 
   const open = (row: Row | undefined) => {
     if (!row) return
-    onOpen(row.session.id)
+    onOpen(row.session.id, row.kind === "hit" ? row.hit.seq : undefined)
     onClose()
   }
 

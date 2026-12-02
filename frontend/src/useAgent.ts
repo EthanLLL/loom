@@ -8,7 +8,11 @@ import {
   applyEvent,
   applySnapshot,
   emptyTranscript,
+  fillGap as fillGapWith,
+  jumpTo,
   newClientMsgId,
+  prependHistory,
+  type HistoryPage,
   type AgentDelta,
   type AgentEvent,
   type Snapshot,
@@ -45,7 +49,18 @@ type Agent = {
   interrupt: () => void
   dropQueued: (index: number) => void
   rename: (title: string) => void
+  // History beyond what the join brought, read from the server's file.
+  loadEarlier: () => Promise<void>
+  // From the side the reader comes from: below is the live end.
+  fillGap: (fromBelow: boolean) => Promise<void>
+  // Make sure `seq` is held, fetching the stretch around it if it is not.
+  // False if it could not be.
+  reach: (seq: number) => Promise<boolean>
 }
+
+// Events asked for per page; and around a jump, how many before the seq.
+const PAGE = 200
+const BEFORE_JUMP = 40
 
 /**
  * Own one `agent:<id>` channel.
@@ -212,5 +227,52 @@ export function useAgent(
     channelRef.current?.push("rename", { title })
   }, [])
 
-  return { transcript, joinError, submit, interrupt, dropQueued, rename }
+  const history = useCallback(
+    (params: { before: number } | { from: number }, limit = PAGE) =>
+      new Promise<HistoryPage>((resolve, reject) => {
+        const channel = channelRef.current
+        if (!channel) return reject(new Error("not joined"))
+        channel
+          .push("history", { ...params, limit })
+          .receive("ok", resolve)
+          .receive("error", (r: { reason?: string }) => reject(new Error(r?.reason ?? "history failed")))
+          .receive("timeout", () => reject(new Error("history timed out")))
+      }),
+    [],
+  )
+
+  const loadEarlier = useCallback(async () => {
+    const first = transcriptRef.current.events[0]?.seq
+    if (first === undefined || transcriptRef.current.truncatedBefore === null) return
+    const page = await history({ before: first })
+    setTranscript((t) => (t.events[0]?.seq === first ? prependHistory(t, page) : t))
+  }, [history])
+
+  const fillGap = useCallback(
+    async (fromBelow: boolean) => {
+      const gap = transcriptRef.current.gap
+      if (!gap) return
+      const page = await history(fromBelow ? { before: gap.before } : { from: gap.after + 1 })
+      setTranscript((t) =>
+        t.gap?.after === gap.after && t.gap.before === gap.before ? fillGapWith(t, page, fromBelow) : t,
+      )
+    },
+    [history],
+  )
+
+  const reach = useCallback(
+    async (seq: number) => {
+      if (transcriptRef.current.events.some((e) => e.seq === seq)) return true
+      const [before, from] = await Promise.all([
+        history({ before: seq }, BEFORE_JUMP),
+        history({ from: seq }, PAGE - BEFORE_JUMP),
+      ])
+      if (!from.events.some((e) => e.seq === seq)) return false
+      setTranscript((t) => jumpTo(t, before, from))
+      return true
+    },
+    [history],
+  )
+
+  return { transcript, joinError, submit, interrupt, dropQueued, rename, loadEarlier, fillGap, reach }
 }

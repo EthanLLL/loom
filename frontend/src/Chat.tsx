@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { buildTimeline, foldTools, isBusy, type Transcript } from "./agent"
 import type { AgentInfo, OutputFile } from "./api"
 import { itemForPath, type CanvasItem } from "./canvasItems"
@@ -26,6 +26,9 @@ type Props = {
   session: AgentInfo
   onOpenCanvas: (item: CanvasItem) => void
   onRevealFolder: (path: string) => void
+  // A message to show, as a search hit names it: scrolled to and marked.
+  // `at` makes the same hit picked twice a second jump.
+  focus?: { seq: number; at: number } | null
   // A turn left outputs (their top-level paths), or a message brought
   // attachments (no paths).
   onFilesChanged: (outputs: string[]) => void
@@ -42,7 +45,7 @@ type Props = {
  * transcript from its channel and the attachments on their way — and hands
  * each part what it needs.
  */
-export function Chat({ session, onOpenCanvas, onRevealFolder, onFilesChanged, header, composer }: Props) {
+export function Chat({ session, onOpenCanvas, onRevealFolder, focus, onFilesChanged, header, composer }: Props) {
   // The app passes a fresh function each render; reaching it through a ref
   // keeps what the transcript sees stable, so its memoised entries stay put.
   const openRef = useRef(onOpenCanvas)
@@ -52,7 +55,7 @@ export function Chat({ session, onOpenCanvas, onRevealFolder, onFilesChanged, he
   revealRef.current = onRevealFolder
   const revealFolder = useCallback((path: string) => revealRef.current(path), [])
 
-  const { transcript, joinError, submit, interrupt, dropQueued, rename } = useAgent(
+  const { transcript, joinError, submit, interrupt, dropQueued, rename, loadEarlier, fillGap, reach } = useAgent(
     session.id,
     (event) => {
       if (event.kind === "output_files") {
@@ -68,6 +71,20 @@ export function Chat({ session, onOpenCanvas, onRevealFolder, onFilesChanged, he
       }
     },
   )
+  // Once joined, the message asked for is fetched if it is not held, then
+  // handed to the timeline to scroll to.
+  const [target, setTarget] = useState<{ key: string; at: number } | null>(null)
+  const joined = transcript.lastSeq > 0
+  const reachedRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!focus || !joined || reachedRef.current === focus.at) return
+    reachedRef.current = focus.at
+    reach(focus.seq).then(
+      (ok) => ok && setTarget({ key: `e${focus.seq}`, at: focus.at }),
+      () => {},
+    )
+  }, [focus, joined, reach])
+
   const busy = isBusy(transcript)
   // Kept while the transcript is: the timeline follows the end whenever the
   // items change, so a fresh array on every render (the app's keys re-render
@@ -122,7 +139,13 @@ export function Chat({ session, onOpenCanvas, onRevealFolder, onFilesChanged, he
         )}
 
         <OutputLink.Provider value={renderOutput}>
-          <Timeline items={items} truncatedBefore={transcript.truncatedBefore} />
+          <Timeline
+            items={items}
+            earlier={transcript.truncatedBefore !== null}
+            loadEarlier={loadEarlier}
+            fillGap={fillGap}
+            target={target}
+          />
         </OutputLink.Provider>
 
         {transcript.queue.length > 0 && (

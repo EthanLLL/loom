@@ -93,6 +93,14 @@ export function NativeMain() {
   )
 
   useNativeAction("select", (id) => setActiveId(str(id)))
+  // A search hit picked in the app: its session, scrolled to the message.
+  const [focus, setFocus] = useState<{ sessionId: string; seq: number; at: number } | null>(null)
+  useNativeAction("focus", (value) => {
+    const { session, seq } = obj(value)
+    if (typeof seq !== "number") return
+    setActiveId(str(session))
+    setFocus({ sessionId: str(session), seq, at: Date.now() })
+  })
   // The profiles New session offers. Files on the server, added by hand or by
   // the agent with nothing to announce them, so read again whenever the app
   // comes back to the front.
@@ -168,6 +176,7 @@ export function NativeMain() {
           // The canvas is the app's other web view; it is told through here.
           onOpenCanvas={(item) => post({ canvas: { session: active.id, item } })}
           onRevealFolder={(path) => post({ reveal: { session: active.id, path } })}
+          focus={focus?.sessionId === active.id ? focus : null}
           onFilesChanged={(outputs) => post({ files: { session: active.id, outputs } })}
           // No bar: the app draws its own. The composer is the app's too.
           composer={({ session, transcript, busy, attachments, send, interrupt }) => (

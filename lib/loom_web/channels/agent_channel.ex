@@ -21,6 +21,10 @@ defmodule LoomWeb.AgentChannel do
 
   alias Loom.Agent
 
+  # Events per history page, and the most one request may ask for.
+  @history_page 200
+  @history_max 500
+
   @impl true
   def join("agent:" <> id, params, socket) do
     if Agent.exists?(id) do
@@ -86,6 +90,28 @@ defmodule LoomWeb.AgentChannel do
     end
   end
 
+  # Pages of the transcript on disk, beyond what the session keeps in memory:
+  # earlier messages as the reader scrolls up, and the stretch a search hit
+  # lands in. Read here, in the channel's process, straight from the file; the
+  # session is not asked and holds none of it.
+  def handle_in("history", params, socket) do
+    limit = params |> Map.get("limit", @history_page) |> clamp_limit()
+    id = socket.assigns.session_id
+
+    case params do
+      %{"before" => seq} when is_integer(seq) ->
+        {events, more} = Agent.Store.events_before(id, seq, limit)
+        {:reply, {:ok, %{events: events, more: more}}, socket}
+
+      %{"from" => seq} when is_integer(seq) ->
+        {events, more} = Agent.Store.events_from(id, seq, limit)
+        {:reply, {:ok, %{events: events, more: more}}, socket}
+
+      _ ->
+        {:reply, {:error, %{reason: "history takes an integer `before` or `from`"}}, socket}
+    end
+  end
+
   @impl true
   def handle_info({:agent_event, _id, event}, socket) do
     push(socket, "event", event)
@@ -100,6 +126,9 @@ defmodule LoomWeb.AgentChannel do
     push(socket, "delta", delta)
     {:noreply, socket}
   end
+
+  defp clamp_limit(n) when is_integer(n), do: n |> max(1) |> min(@history_max)
+  defp clamp_limit(_), do: @history_page
 
   defp normalize_seq(seq) when is_integer(seq) and seq >= 0, do: seq
   defp normalize_seq(_), do: 0

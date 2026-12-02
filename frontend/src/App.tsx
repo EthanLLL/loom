@@ -250,7 +250,10 @@ function App() {
     setDrawerOpen(false)
   }
 
-  const select = (id: string) => {
+  // The message a search hit names, for its session's chat to scroll to.
+  const [focus, setFocus] = useState<{ sessionId: string; seq: number; at: number } | null>(null)
+  const select = (id: string, seq?: number) => {
+    setFocus(seq === undefined ? null : { sessionId: id, seq, at: Date.now() })
     setActiveId(id)
     leaveApps()
     setDrawerOpen(false)
@@ -506,6 +509,7 @@ function App() {
               session={active}
               onOpenCanvas={(item) => openCanvas(active.id, item)}
               onRevealFolder={(path) => revealFolder(active.id, path)}
+              focus={focus?.sessionId === active.id ? focus : null}
               onFilesChanged={(outputs) => {
                 setFilesRev((n) => n + 1)
                 refreshCanvas(active.id, outputs)

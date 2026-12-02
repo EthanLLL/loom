@@ -304,6 +304,10 @@ defmodule Loom.Agent.Session do
           created_at: meta[:created_at],
           last_active_at: last_active(transcript) || meta[:created_at],
           transcript: transcript,
+          # A full window may have more on disk before it; a client asks for
+          # those pages itself (`Store.events_before/3`).
+          truncated_before:
+            if(length(transcript) >= @transcript_limit, do: List.last(transcript).seq - 1),
           # After an unclean stop (SIGKILL) the header's seq can trail the
           # events already on disk; resuming from it would reissue seqs the
           # browser has seen, and it drops them as duplicates.
