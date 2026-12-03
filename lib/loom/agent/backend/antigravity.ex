@@ -35,12 +35,25 @@ defmodule Loom.Agent.Backend.Antigravity do
   is offered, Loom offers. `session/set_model` switches before the next
   prompt; nil goes back to the model the session opened on.
 
+  ## Start and end
+
+  agy says nothing that marks a turn's start, so the first live
+  `session/update` while a prompt is in flight is it. The prompt's reply is
+  the end, never the start.
+
   ## Steering
 
   A `session/prompt` sent while one is running joins that turn (measured: the
   first prompt replies `end_turn` at once, the model follows the new message,
-  and the second prompt's reply ends the turn). So `steer/2` sends one and
-  makes it the prompt the turn waits on.
+  and the second prompt's reply ends the turn). So `steer/3` sends one and
+  makes it the prompt the turn waits on; its reply, an error included, is the
+  turn's end.
+
+  ## Interrupt
+
+  `session/cancel`; the prompt replies `cancelled`, the turn ending
+  `:interrupted`. Stopped while the process is still booting, the prompt is
+  dropped and the adapter reports that end itself.
 
   ## Permissions
 
@@ -58,10 +71,6 @@ defmodule Loom.Agent.Backend.Antigravity do
   alias Loom.Agent.Backend.ClaudeCode
 
   @protocol_version 1
-
-  # After `session/cancel`, how long the prompt gets to reply before the
-  # process is killed.
-  @cancel_grace_ms 10_000
 
   # How long the model list is kept: `agy models` asks the server.
   @models_ttl_ms :timer.minutes(10)
@@ -98,8 +107,8 @@ defmodule Loom.Agent.Backend.Antigravity do
       pending: nil,
       # Id of the `session/prompt` the turn waits on, if any.
       prompt_id: nil,
+      # Whether this turn has been reported as started yet.
       announced?: false,
-      interrupted?: false,
       # The composer's choice (nil: what the session opened on), what the
       # live process was last told, and what it opened on.
       model: Backend.meta_get(meta, :model),
@@ -116,7 +125,7 @@ defmodule Loom.Agent.Backend.Antigravity do
 
   @impl Backend
   def run_turn(handle, text) when is_binary(text) do
-    handle = %{handle | interrupted?: false, tools: %{}, announced?: false}
+    handle = %{handle | tools: %{}, announced?: false}
 
     case handle do
       %{phase: :ready} = handle ->
@@ -150,11 +159,14 @@ defmodule Loom.Agent.Backend.Antigravity do
   @impl Backend
   def interrupt(%{phase: :ready, prompt_id: id} = handle) when is_integer(id) do
     Acp.notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
-    Process.send_after(self(), {:agy_timer, handle.port, :cancel, id}, @cancel_grace_ms)
-    {:ok, %{handle | interrupted?: true}}
+    {:ok, handle}
   end
 
-  def interrupt(handle), do: {:ok, %{handle | pending: nil, interrupted?: true}}
+  # Stopped before the prompt went out: no engine will say the turn ended.
+  def interrupt(handle) do
+    send(self(), {:agy_cancelled, handle.port})
+    {:ok, %{handle | pending: nil}}
+  end
 
   @impl Backend
   def release(%{port: nil} = handle), do: {:ok, handle}
@@ -367,16 +379,7 @@ defmodule Loom.Agent.Backend.Antigravity do
 
   def decode(handle, {port, {:exit_status, _status}}) when is_port(port), do: {:ok, handle, []}
 
-  def decode(%{port: port, prompt_id: id} = handle, {:agy_timer, port, :cancel, id})
-      when is_integer(id) do
-    Logger.warning(
-      "Antigravity: no reply #{div(@cancel_grace_ms, 1000)} s after cancel; killing agy"
-    )
-
-    {:ok, %{teardown(handle) | interrupted?: false}, []}
-  end
-
-  def decode(handle, {:agy_timer, _port, _kind, _id}), do: {:ok, handle, []}
+  def decode(handle, {:agy_cancelled, _port}), do: {:ok, handle, [{:ended, :interrupted, %{}}]}
 
   def decode(_handle, _message), do: :ignore
 
@@ -436,11 +439,10 @@ defmodule Loom.Agent.Backend.Antigravity do
   end
 
   defp reply(handle, :prompt, id, outcome) when id == handle.prompt_id do
-    {handle, running} = announce(handle)
     {handle, flushed} = Acp.close_block(handle)
     handle = %{handle | prompt_id: nil}
     {handle, out} = prompt_done(handle, outcome)
-    {handle, running ++ flushed ++ out}
+    {handle, flushed ++ out}
   end
 
   # The reply to a prompt a steer has replaced, or one we gave up on.
@@ -477,14 +479,12 @@ defmodule Loom.Agent.Backend.Antigravity do
 
     case handle.pending do
       nil -> {handle, []}
-      text -> handle |> send_prompt(text) |> announce()
+      text -> {send_prompt(handle, text), []}
     end
   end
 
-  # Not for a prompt already interrupted: the session has moved on, and a
-  # late "running" would leave it showing a turn that never ends.
-  defp announce(%{prompt_id: id, announced?: false, interrupted?: false} = handle)
-       when is_integer(id) do
+  # Only while a prompt is in flight: with none there is no turn of ours.
+  defp announce(%{prompt_id: id, announced?: false} = handle) when is_integer(id) do
     {%{handle | announced?: true}, [{:started, %{backend_ref: handle.session_id}}]}
   end
 
@@ -497,10 +497,6 @@ defmodule Loom.Agent.Backend.Antigravity do
      [{:ended, :failed, %{reason: "antigravity #{step} failed: #{Acp.message_of(error)}"}}]}
   end
 
-  defp prompt_done(%{interrupted?: true} = handle, _outcome) do
-    {%{handle | interrupted?: false}, []}
-  end
-
   defp prompt_done(handle, {:error, error}) do
     {handle, [{:ended, :failed, %{reason: Acp.message_of(error)}}]}
   end
@@ -508,7 +504,7 @@ defmodule Loom.Agent.Backend.Antigravity do
   defp prompt_done(handle, {:ok, result}) do
     case result["stopReason"] do
       "cancelled" ->
-        {handle, []}
+        {handle, [{:ended, :interrupted, %{}}]}
 
       "refusal" ->
         {handle, [{:ended, :failed, %{reason: "the model refused to continue"}}]}

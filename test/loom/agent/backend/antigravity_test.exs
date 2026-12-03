@@ -131,14 +131,24 @@ defmodule Loom.Agent.Backend.AntigravityTest do
   end
 
   describe "handshake" do
-    test "a resumed session sends the waiting prompt and says it is running" do
+    test "a resumed session sends the waiting prompt; the engine's first word starts the turn" do
       handle = booting(:opening, %{requests: %{2 => :resume}, next_id: 3})
       {handle, out} = feed(handle, reply(2, opened()))
 
       assert handle.phase == :ready
       assert handle.prompt_id == 3
       assert handle.pending == nil
+      assert events(out) == []
+
+      {handle, out} = feed(handle, message_chunk("hi"))
       assert [{:started, %{backend_ref: @sid}}] = events(out)
+      {_handle, out} = feed(handle, message_chunk(" there"))
+      assert events(out) == []
+    end
+
+    test "the prompt's reply is an end, never a start" do
+      {_handle, out} = feed(ready(%{announced?: false}), reply(7, %{"stopReason" => "end_turn"}))
+      assert [{:ended, :completed, _}] = events(out)
     end
 
     test "a resume that fails opens a new conversation" do
@@ -292,7 +302,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
   end
 
   describe "steering" do
-    test "a steer is a prompt that takes over the turn; the one it replaced ends silently" do
+    test "a steer is a prompt that takes over the turn; the one it replaced ends nothing" do
       port = Port.open({:spawn_executable, "/bin/sleep"}, [:binary, args: ["30"]])
       on_exit(fn -> if Port.info(port), do: Port.close(port) end)
 
@@ -320,20 +330,18 @@ defmodule Loom.Agent.Backend.AntigravityTest do
   end
 
   describe "turn end" do
-    test "interrupted before the engine said a word, the cancelled reply does not restart it" do
-      {:ok, handle} = Antigravity.interrupt(ready(%{announced?: false}))
-
-      {_handle, out} =
-        feed(handle, [message_chunk("late"), reply(7, %{"stopReason" => "cancelled"})])
-
-      refute Enum.any?(events(out), &match?({:status, _}, &1))
-    end
-
-    test "the reply to an interrupt we asked for is silent" do
+    test "a cancelled prompt ends the turn interrupted" do
       {:ok, handle} = Antigravity.interrupt(ready())
       {handle, out} = feed(handle, reply(7, %{"stopReason" => "cancelled"}))
-      assert events(out) == []
-      refute handle.interrupted?
+      assert [{:ended, :interrupted, %{}}] = events(out)
+      assert handle.prompt_id == nil
+    end
+
+    test "stopped while booting, the prompt is dropped and the adapter says the turn ended" do
+      {:ok, handle} = Antigravity.interrupt(booting(:initializing))
+      assert handle.pending == nil
+      assert_received {:agy_cancelled, _} = message
+      assert {:ok, _handle, [{:ended, :interrupted, %{}}]} = Antigravity.decode(handle, message)
     end
 
     test "an error reply fails the turn with its message" do
