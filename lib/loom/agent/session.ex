@@ -480,7 +480,7 @@ defmodule Loom.Agent.Session do
   def handle_call({:set_model, model}, _from, state) do
     impl = Backend.impl(state.backend)
 
-    case Enum.find(impl.models(profile(state.handle)), &(&1.id == model)) do
+    case Enum.find(Loom.Agent.Models.get(state.backend, profile(state.handle)), &(&1.id == model)) do
       nil ->
         {:reply, {:error, "unknown model #{inspect(model)}"}, state}
 

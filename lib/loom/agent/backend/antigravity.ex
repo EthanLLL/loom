@@ -72,9 +72,6 @@ defmodule Loom.Agent.Backend.Antigravity do
 
   @protocol_version 1
 
-  # How long the model list is kept: `agy models` asks the server.
-  @models_ttl_ms :timer.minutes(10)
-
   @impl Backend
   # A new session starts on `LOOM_AGY_MODEL` if set, else on agy's default.
   def start(loom_id, meta) do
@@ -185,22 +182,11 @@ defmodule Loom.Agent.Backend.Antigravity do
   @impl Backend
   def set_model(handle, model), do: {:ok, %{handle | model: model}}
 
+  # `agy models` prints `id<TAB>label` lines, the server's default first
+  # (measured: it is the model a new ACP session opens on). Asks the server:
+  # only `Loom.Agent.Models` calls this.
   @impl Backend
   def models(_profile) do
-    case :persistent_term.get({__MODULE__, :models}, nil) do
-      {at, [_ | _] = models} when is_integer(at) ->
-        if System.monotonic_time(:millisecond) - at < @models_ttl_ms,
-          do: models,
-          else: fetch_models()
-
-      _ ->
-        fetch_models()
-    end
-  end
-
-  # `agy models` prints `id<TAB>label` lines, the server's default first
-  # (measured: it is the model a new ACP session opens on).
-  defp fetch_models do
     with {:ok, exe} <- executable(),
          {out, 0} <- run_models(exe) do
       listed =
@@ -211,16 +197,7 @@ defmodule Loom.Agent.Backend.Antigravity do
 
       default = default_model() || first_id(listed)
 
-      models = for {id, label} <- listed, do: %{id: id, label: label, default: id == default}
-
-      if models != [],
-        do:
-          :persistent_term.put(
-            {__MODULE__, :models},
-            {System.monotonic_time(:millisecond), models}
-          )
-
-      models
+      for {id, label} <- listed, do: %{id: id, label: label, default: id == default}
     else
       other ->
         Logger.warning(
@@ -235,19 +212,11 @@ defmodule Loom.Agent.Backend.Antigravity do
   defp first_id([]), do: nil
 
   defp run_models(exe) do
-    task =
-      Task.async(fn ->
-        System.cmd(exe, ["models"],
-          env: Loom.ChildEnv.cmd_env(),
-          cd: default_cwd(),
-          stderr_to_stdout: false
-        )
-      end)
-
-    case Task.yield(task, 30_000) || Task.shutdown(task) do
-      {:ok, result} -> result
-      _ -> :timeout
-    end
+    System.cmd(exe, ["models"],
+      env: Loom.ChildEnv.cmd_env(),
+      cd: default_cwd(),
+      stderr_to_stdout: false
+    )
   end
 
   # ── Process ───────────────────────────────────────────────────────────────

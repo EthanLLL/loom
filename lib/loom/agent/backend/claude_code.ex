@@ -377,15 +377,6 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   end
 
   @impl Backend
-  def models(_profile) do
-    [
-      %{id: "opus", label: "Opus", default: true},
-      %{id: "sonnet", label: "Sonnet", default: false},
-      %{id: "haiku", label: "Haiku", default: false}
-    ]
-  end
-
-  @impl Backend
   def set_model(handle, model), do: {:ok, %{handle | model: model}}
 
   @impl Backend

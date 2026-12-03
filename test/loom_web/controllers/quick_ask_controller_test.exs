@@ -73,8 +73,10 @@ defmodule LoomWeb.QuickAskControllerTest do
   end
 
   test "an ask with a model the backend no longer lists starts nothing", %{conn: conn} do
-    # The default, Sonnet, is not among the stub's models.
-    assert json_response(post(conn, ~p"/api/quick-ask", %{text: "hi"}), 422)["error"] =~ "sonnet"
+    # Saved when Kiro still had it.
+    File.mkdir_p!(Path.dirname(Loom.QuickAsk.path()))
+    File.write!(Loom.QuickAsk.path(), ~s({"backend": "kiro", "model": "retired"}))
+    assert json_response(post(conn, ~p"/api/quick-ask", %{text: "hi"}), 422)["error"] =~ "retired"
     assert Agent.list_sessions() == []
   end
 end

@@ -321,17 +321,23 @@ conversation, so it is rebuilt on every start and restore and given again:
 
 ## 5. Models
 
-The composer lists `models/0`; `Session.set_model/2` refuses an id that is not
-in that list (so nothing can be picked while Codex is down or Kiro's list
-failed). A switch is stored in the header (`model`), emitted as
-`:model_changed`, and applies from the next turn; a running turn finishes on
-its model. No engine restarts.
+Every list comes from `Loom.Agent.Models`, one GenServer holding every
+backend's and every profile's list in memory. Claude Code's is fixed there;
+the others are asked of the engine (`models/1`) at boot and every 10 minutes,
+in a task (30 s per fetch, then killed). The picker, `Session.set_model/2` and
+quick ask read its copy, so a read is instant once a key has been fetched;
+only a key's first read waits for it. A fetch that comes back empty keeps the
+list it had; an empty key is fetched again on its next read.
+`Session.set_model/2` refuses an id that is not in the list (so nothing can be
+picked while Codex is down or Kiro's list failed). A switch is stored in the
+header (`model`), emitted as `:model_changed`, and applies from the next turn;
+a running turn finishes on its model. No engine restarts.
 
-| | `models/1` | How it is applied |
+| | List (`Loom.Agent.Models`) | How it is applied |
 |---|---|---|
-| CC | `opus` (default), `sonnet`, `haiku` | spawn: `--model`. Live process: `{"type":"control_request","request_id":…,"request":{"subtype":"set_model","model":…}}` just before the next message |
+| CC | fixed in `Models`: `opus` (default), `sonnet`, `haiku` | spawn: `--model`. Live process: `{"type":"control_request","request_id":…,"request":{"subtype":"set_model","model":…}}` just before the next message |
 | Codex | `model/list`, minus `hidden`, default from `isDefault`; `[]` when the server is down. On a profile, its `models`, the first the default | `model` on every `turn/start`; on a profile, also on `thread/start` and `thread/resume` |
-| Kiro | `kiro-cli chat --list-models --format json` (~2.5 s, 15 s timeout), cached 10 min; `auto` is the default | `session/set_config_option configId "model"` after every new/load and before a turn when it changed |
+| Kiro | `kiro-cli chat --list-models --format json` (2.5–10 s measured); `auto` is the default | `session/set_config_option configId "model"` after every new/load and before a turn when it changed |
 
 - **CC.** The settings in force map each alias to an id through
   `ANTHROPIC_DEFAULT_*_MODEL`, so the same three work on every profile.

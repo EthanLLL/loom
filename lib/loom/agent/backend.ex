@@ -221,9 +221,12 @@ defmodule Loom.Agent.Backend do
 
   @doc """
   The models a session of this kind on `profile` (nil for none) can be switched
-  to, the default first-class one marked. Asked when the picker opens, so a list
-  that comes from the engine itself (Codex) is current.
+  to, the default first-class one marked. Not for Claude Code, whose list is
+  fixed in `Loom.Agent.Models`. May be slow (a CLI, a server
+  request): only `Loom.Agent.Models` asks, in the background, and everyone
+  else reads its copy.
   """
+  @optional_callbacks models: 1
   @callback models(profile :: String.t() | nil) :: [
               %{id: String.t(), label: String.t(), default: boolean()}
             ]

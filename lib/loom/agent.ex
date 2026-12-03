@@ -190,8 +190,8 @@ defmodule Loom.Agent do
   defdelegate set_model(id, model), to: Session
   defdelegate seen(id, seq), to: Session
 
-  @doc "The models a session of `kind` on `profile` can be switched to; see `Backend.models/1`."
-  def models(kind, profile \\ nil), do: Loom.Agent.Backend.impl(kind).models(profile)
+  @doc "The models a session of `kind` on `profile` can be switched to; see `Loom.Agent.Models`."
+  defdelegate models(kind, profile \\ nil), to: Loom.Agent.Models, as: :get
   defdelegate attach(id, since_seq \\ 0), to: Session
   defdelegate info(id), to: Session
   defdelegate topic(id), to: Session

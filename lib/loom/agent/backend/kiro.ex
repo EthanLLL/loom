@@ -103,9 +103,6 @@ defmodule Loom.Agent.Backend.Kiro do
   @windows [128_000, 200_000, 256_000, 400_000, 1_000_000, 2_000_000]
   @default_window 1_000_000
 
-  # How long the model list is kept: `kiro-cli chat --list-models` takes ~2.5 s.
-  @models_ttl_ms :timer.minutes(10)
-
   @impl Backend
   # A new session starts on `LOOM_KIRO_MODEL` if set (any id of `models/0`),
   # else on Kiro's `auto`; the composer can switch it either way.
@@ -235,31 +232,16 @@ defmodule Loom.Agent.Backend.Kiro do
   @impl Backend
   def set_model(handle, model), do: {:ok, %{handle | model: model}}
 
+  # Kiro marks no default in JSON; `auto` is it (the plain list stars it).
+  # Slow (2.5–10 s measured): only `Loom.Agent.Models` calls this.
   @impl Backend
   def models(_profile) do
-    case :persistent_term.get({__MODULE__, :models}, nil) do
-      {at, models} when is_integer(at) ->
-        if System.monotonic_time(:millisecond) - at < @models_ttl_ms,
-          do: models,
-          else: fetch_models()
-
-      _ ->
-        fetch_models()
-    end
-  end
-
-  # Kiro marks no default in JSON; `auto` is it (the plain list stars it).
-  defp fetch_models do
     with {:ok, exe} <- executable(),
          {out, 0} <- run_list_models(exe),
          {:ok, %{"models" => list}} when is_list(list) <- Jason.decode(out) do
-      models =
-        for %{"model_id" => id} = m <- list, is_binary(id) do
-          %{id: id, label: m["model_name"] || id, default: id == "auto"}
-        end
-
-      :persistent_term.put({__MODULE__, :models}, {System.monotonic_time(:millisecond), models})
-      models
+      for %{"model_id" => id} = m <- list, is_binary(id) do
+        %{id: id, label: m["model_name"] || id, default: id == "auto"}
+      end
     else
       other ->
         Logger.warning("Kiro: cannot list models: #{inspect(other) |> String.slice(0, 300)}")
@@ -268,18 +250,10 @@ defmodule Loom.Agent.Backend.Kiro do
   end
 
   defp run_list_models(exe) do
-    task =
-      Task.async(fn ->
-        System.cmd(exe, ["chat", "--list-models", "--format", "json"],
-          env: Loom.ChildEnv.cmd_env(),
-          stderr_to_stdout: false
-        )
-      end)
-
-    case Task.yield(task, 15_000) || Task.shutdown(task) do
-      {:ok, result} -> result
-      _ -> :timeout
-    end
+    System.cmd(exe, ["chat", "--list-models", "--format", "json"],
+      env: Loom.ChildEnv.cmd_env(),
+      stderr_to_stdout: false
+    )
   end
 
   # ── Process ───────────────────────────────────────────────────────────────

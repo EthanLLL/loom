@@ -10,7 +10,9 @@ defmodule Loom.Agent.StoreReadTest do
   alias Loom.Agent.Store
 
   setup do
-    data_dir = Path.join(System.tmp_dir!(), "loom-store-read-#{System.unique_integer([:positive])}")
+    data_dir =
+      Path.join(System.tmp_dir!(), "loom-store-read-#{System.unique_integer([:positive])}")
+
     previous = Application.get_env(:loom, Loom.Agent, [])
     Application.put_env(:loom, Loom.Agent, Keyword.put(previous, :data_dir, data_dir))
 
@@ -28,7 +30,9 @@ defmodule Loom.Agent.StoreReadTest do
     body =
       Enum.map(seqs, fn seq ->
         text = String.duplicate("x", if(rem(seq, 50) == 0, do: 70_000, else: rem(seq, 300)))
-        Jason.encode!(%{seq: seq, at: seq, kind: "assistant_text", payload: %{text: text}}) <> "\n"
+
+        Jason.encode!(%{seq: seq, at: seq, kind: "assistant_text", payload: %{text: text}}) <>
+          "\n"
       end)
 
     File.write!(Path.join(dir, "events.jsonl"), [body, ~s({"seq":601,"at":1,"ki)])

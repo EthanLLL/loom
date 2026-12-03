@@ -38,6 +38,9 @@ defmodule Loom.Application do
       # application down with it. Disabled under test, where the protocol is
       # driven directly.
       {Loom.Agent.Codex.Server, spawn: Application.get_env(:loom, :codex_server, true)},
+      # What each backend and profile can switch to, fetched in the
+      # background. After the Codex server, which answers Codex's list.
+      {Loom.Agent.Models, enabled: Application.get_env(:loom, :fetch_models, true)},
       # Must come after the registry and the session supervisor it populates.
       # Disabled under test so suites start from a clean slate.
       {Loom.Agent.Bootstrap, enabled: Application.get_env(:loom, :restore_agents, true)},
