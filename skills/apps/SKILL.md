@@ -220,7 +220,8 @@ usage = r["usage"]   # inputTokens, outputTokens, cacheReadInputTokens, cacheWri
 
 ### Handing work to a new session
 
-- Write `{"title": "…", "prompt": "…"}` to a JSON file and run
+- Write `{"title": "…", "prompt": "…"}` to a JSON file (optionally
+  `"backend": "codex"`, `"kiro"` or `"antigravity"`; Claude Code otherwise) and run
   `loom rpc 'IO.inspect(Loom.Agent.new_session_file("/abs/path/req.json"))'`.
   `loom` is on the job's and the server's PATH.
 - It starts a session in the sidebar and returns `{:ok, id}`. Each one starts

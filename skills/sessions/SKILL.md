@@ -27,19 +27,22 @@ The task, written to stand on its own.
 """)})
 EOF
 )"
-$B rpc 'IO.inspect(Loom.Agent.info("a_xxx").status)'       # :running, :idle, :interrupted…
+$B rpc 'IO.inspect(Loom.Agent.info("a_xxx").status)'       # :idle, :starting or :running
 $B rpc '{:ok, %{events: ev}} = Loom.Agent.attach("a_xxx")
 IO.puts(ev |> Enum.filter(&(&1.kind == :assistant_text)) |> List.last() |> then(& &1.payload.text))'   # last reply
 ```
 
-- `backend:` is `:claude_code` or `:codex`, fixed for the session's life.
+- `backend:` is `:claude_code`, `:codex`, `:kiro` or `:antigravity`, fixed for
+  the session's life.
 - The new session knows nothing of this conversation: put the goal, inputs,
   paths, constraints and what "done" means in the prompt, and say where to
   write results (a file both can read beats parsing replies).
 - Tell the user the titles you started. Each new session costs a fresh context
   (~20k tokens before it does anything), so start as many as the work needs.
 - To wait for them, don't poll in a loop: check once when the user asks, or
-  schedule a check-in on this session with the `cron` skill.
+  schedule a check-in on this session with the `cron` skill. A turn stays
+  running until every command it started has ended, so a wait loop that never
+  ends keeps your session busy until the user stops it.
 - `Loom.Agent.delete_session(id)` discards one and its history; only when the
   user asks.
 

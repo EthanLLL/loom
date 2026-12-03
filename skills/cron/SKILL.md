@@ -54,7 +54,7 @@ in their own zone so they can check it.
 
 - A fire missed while Loom was down is skipped, not caught up.
 - A busy target gets the prompt like a typed message: steered into the running
-  turn, or queued.
+  turn, or, if its backend refuses that, marked undelivered and not retried.
 - Deleting the target session leaves the job; it records `last_error` until
   deleted.
 - `/cron` typed in any session lists every job.
