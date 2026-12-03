@@ -19,7 +19,7 @@ defmodule Loom.Agent.Backend.CodexTest do
       %{
         thread_id: @thread,
         turn_id: @turn,
-        aborted?: false,
+        interrupt_pending?: false,
         stale?: false,
         tools: %{},
         usage: nil,
@@ -121,18 +121,62 @@ defmodule Loom.Agent.Backend.CodexTest do
       assert handle.turn_id == nil
     end
 
-    test "an interrupted turn produces no event — the session owns that" do
+    test "an interrupted turn ends interrupted" do
       # Measured: turn/interrupt yields turn/completed with status "interrupted".
-      # Reporting it here as well would double-report the abort.
       {handle, out} =
-        feed(handle(%{aborted?: true}), "turn/completed", %{
+        feed(handle(), "turn/completed", %{
           "threadId" => @thread,
           "turn" => %{"id" => @turn, "status" => "interrupted"}
         })
 
-      assert out == []
+      assert [{:ended, :interrupted, _}] = events(out)
       assert handle.turn_id == nil
-      refute handle.aborted?
+    end
+
+    test "a stop before the turn has an id is held until turn/started names it" do
+      # A compaction's turn id only arrives with turn/started.
+      assert {:ok, handle} = Codex.interrupt(handle(%{turn_id: nil}))
+      assert handle.interrupt_pending?
+
+      # The interrupt itself goes to the app-server, absent here.
+      {handle, out} =
+        feed(handle, "turn/started", %{"threadId" => @thread, "turn" => %{"id" => @turn}})
+
+      assert [{:started, %{backend_ref: @turn}}] = events(out)
+      refute handle.interrupt_pending?
+    end
+
+    test "another turn's notifications are dropped, even after this one ended" do
+      # Measured: a stopped turn's `sleep 20` finished 16 s after
+      # turn/completed and reported under the old turn id.
+      {handle, _} =
+        feed(handle(), "turn/completed", %{
+          "threadId" => @thread,
+          "turn" => %{"id" => @turn, "status" => "interrupted"}
+        })
+
+      late = %{
+        "threadId" => @thread,
+        "turnId" => @turn,
+        "item" => %{"type" => "commandExecution", "id" => "exec-1", "status" => "completed"}
+      }
+
+      assert {_, []} = feed(handle, "item/completed", late)
+
+      assert {_, []} =
+               feed(handle, "item/commandExecution/outputDelta", %{
+                 "threadId" => @thread,
+                 "turnId" => @turn,
+                 "itemId" => "exec-1",
+                 "delta" => "SLEPT\n"
+               })
+
+      # A late end for an old turn cannot end the current one.
+      assert {_, []} =
+               feed(handle(%{turn_id: "next-turn"}), "turn/completed", %{
+                 "threadId" => @thread,
+                 "turn" => %{"id" => @turn, "status" => "completed"}
+               })
     end
 
     test "a failed turn carries its reason" do

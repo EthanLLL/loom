@@ -186,7 +186,9 @@ defmodule Loom.Agent.Backend.Codex do
       # every turn rather than once: `turn/start` takes it per call, and a
       # thread reopened or reattached after a respawn then needs nothing more.
       model: nil,
-      aborted?: false,
+      # Stopped before `turn/started` named the turn (a compaction): the
+      # interrupt goes out as soon as it does.
+      interrupt_pending?: false,
       stale?: false,
       tools: %{},
       usage: nil,
@@ -212,7 +214,7 @@ defmodule Loom.Agent.Backend.Codex do
   defp start_turn(handle, text) do
     case Server.start_turn(handle.thread_id, text, model: model(handle)) do
       {:ok, turn_id} ->
-        {:ok, %{handle | turn_id: turn_id, aborted?: false, tools: %{}}}
+        {:ok, %{handle | turn_id: turn_id, interrupt_pending?: false, tools: %{}}}
 
       # The app-server restarted before `{:codex_reloaded, _}` reached us.
       {:error, :not_attached} ->
@@ -227,7 +229,7 @@ defmodule Loom.Agent.Backend.Codex do
   # a normal turn, so `interrupt/1` works on a compaction too.
   defp compact(handle) do
     case Server.compact(handle.thread_id) do
-      {:ok, _} -> {:ok, %{handle | turn_id: nil, aborted?: false, tools: %{}}}
+      {:ok, _} -> {:ok, %{handle | turn_id: nil, interrupt_pending?: false, tools: %{}}}
       {:error, :not_attached} -> run_turn(%{handle | stale?: true}, "/compact")
       {:error, reason} -> {:error, describe_error(reason)}
     end
@@ -247,8 +249,8 @@ defmodule Loom.Agent.Backend.Codex do
 
   def steer(handle, text) when is_binary(text) do
     if compact?(text) do
-      # A compaction cannot join a turn. Refusing puts it in the session's
-      # queue, so it runs when this turn ends instead of being read as text.
+      # A compaction cannot join a turn, and sent as a steer it would be read
+      # as text.
       {:error, "compaction waits for the running turn"}
     else
       # `expectedTurnId` makes this safe: if the turn ended between the session
@@ -268,12 +270,14 @@ defmodule Loom.Agent.Backend.Codex do
     {:ok, handle}
   end
 
+  # `turn/interrupt` needs the turn's id, which a compaction only gets from
+  # `turn/started`. Until then the stop is held, so it is never lost.
   @impl Backend
-  def interrupt(%{turn_id: nil} = handle), do: {:ok, handle}
+  def interrupt(%{turn_id: nil} = handle), do: {:ok, %{handle | interrupt_pending?: true}}
 
   def interrupt(handle) do
     case Server.interrupt(handle.thread_id, handle.turn_id) do
-      {:ok, _} -> {:ok, %{handle | aborted?: true}}
+      {:ok, _} -> {:ok, handle}
       {:error, reason} -> {:error, describe_error(reason)}
     end
   end
@@ -343,14 +347,20 @@ defmodule Loom.Agent.Backend.Codex do
 
   @impl Backend
   def decode(%{thread_id: thread_id} = handle, {:codex, thread_id, message}) do
-    {handle, out} = translate(handle, message["method"], message["params"] || %{})
-    {:ok, handle, out}
+    params = message["params"] || %{}
+
+    if other_turn?(handle, message["method"], params) do
+      {:ok, handle, []}
+    else
+      {handle, out} = translate(handle, message["method"], params)
+      {:ok, handle, out}
+    end
   end
 
   # The app-server died. The turn is gone and so is the server's knowledge of
   # this thread; `stale?` makes the next turn reattach first.
   def decode(%{thread_id: thread_id} = handle, {:codex_down, thread_id}) do
-    {:ok, %{handle | turn_id: nil, stale?: true},
+    {:ok, %{handle | turn_id: nil, interrupt_pending?: false, stale?: true},
      [{:ended, :failed, %{reason: "the codex app-server restarted mid-turn"}}]}
   end
 
@@ -362,20 +372,32 @@ defmodule Loom.Agent.Backend.Codex do
 
   def decode(_handle, _message), do: :ignore
 
+  # Only the current turn's notifications are this turn's. A stopped turn's
+  # shell command keeps running and reports 16–18 s later under the old
+  # `turnId` (measured); taken as ours, it would land in whatever came next.
+  # `turn/started` with no turn yet is how a compaction names its own.
+  defp other_turn?(%{turn_id: nil}, "turn/started", _params), do: false
+
+  defp other_turn?(handle, _method, params) do
+    case params["turnId"] || get_in(params, ["turn", "id"]) do
+      nil -> false
+      turn_id -> turn_id != handle.turn_id
+    end
+  end
+
   defp translate(handle, "turn/started", params) do
     turn_id = get_in(params, ["turn", "id"])
-
-    {%{handle | turn_id: turn_id}, [{:started, %{backend_ref: turn_id}}]}
+    handle = %{handle | turn_id: turn_id} |> send_pending_interrupt()
+    {handle, [{:started, %{backend_ref: turn_id}}]}
   end
 
   defp translate(handle, "turn/completed", params) do
     status = get_in(params, ["turn", "status"])
-    handle = %{handle | turn_id: nil}
+    handle = %{handle | turn_id: nil, interrupt_pending?: false}
 
     cond do
       status == "interrupted" ->
-        # We asked for it; the session emits the abort event.
-        {%{handle | aborted?: false}, []}
+        {handle, [{:ended, :interrupted, %{usage: handle.usage}}]}
 
       status == "failed" ->
         {handle, [{:ended, :failed, %{reason: turn_error(params)}}]}
@@ -470,6 +492,19 @@ defmodule Loom.Agent.Backend.Codex do
   # realtime audio — is either redundant with the events above or has no place
   # in this UI. Dropped rather than guessed at.
   defp translate(handle, _method, _params), do: {handle, []}
+
+  defp send_pending_interrupt(%{interrupt_pending?: true} = handle) do
+    case interrupt(%{handle | interrupt_pending?: false}) do
+      {:ok, handle} ->
+        handle
+
+      {:error, reason} ->
+        Logger.warning("Codex: could not send the held interrupt: #{reason}")
+        %{handle | interrupt_pending?: false}
+    end
+  end
+
+  defp send_pending_interrupt(handle), do: handle
 
   # A compaction reports `last` with every input field 0 (measured), which is
   # "no API call", not "empty context". Keep the old figure until the next turn
