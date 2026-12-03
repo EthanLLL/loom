@@ -702,8 +702,11 @@ defmodule Loom.Agent.Backend.Kiro do
 
   # The session waits in `:starting` until told the turn is under way. A warm
   # process gives no handshake to say so, so the first word from the engine
-  # about this prompt does.
-  defp announce(%{prompt_id: id, announced?: false} = handle) when is_integer(id) do
+  # about this prompt does. Not for a prompt already interrupted: the session
+  # has moved on, and a late "running" would leave it showing a turn that
+  # never ends.
+  defp announce(%{prompt_id: id, announced?: false, interrupted?: false} = handle)
+       when is_integer(id) do
     {%{handle | announced?: true},
      [{:event, :status, %{status: :running, backend_ref: handle.session_id}}]}
   end

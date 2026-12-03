@@ -434,6 +434,15 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert [{:turn_failed, %{reason: "Internal error: throttled"}}] = events(out)
     end
 
+    test "interrupted before the engine said a word, the cancelled reply does not restart it" do
+      {:ok, handle} = Kiro.interrupt(ready(%{announced?: false}))
+
+      {_handle, out} =
+        feed(handle, [message_chunk("late"), reply(7, %{"stopReason" => "cancelled"})])
+
+      refute Enum.any?(events(out), &match?({:status, _}, &1))
+    end
+
     test "the reply to an interrupt we asked for is silent" do
       {:ok, handle} = Kiro.interrupt(ready())
       assert handle.interrupted?

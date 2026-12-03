@@ -481,7 +481,10 @@ defmodule Loom.Agent.Backend.Antigravity do
     end
   end
 
-  defp announce(%{prompt_id: id, announced?: false} = handle) when is_integer(id) do
+  # Not for a prompt already interrupted: the session has moved on, and a
+  # late "running" would leave it showing a turn that never ends.
+  defp announce(%{prompt_id: id, announced?: false, interrupted?: false} = handle)
+       when is_integer(id) do
     {%{handle | announced?: true},
      [{:event, :status, %{status: :running, backend_ref: handle.session_id}}]}
   end

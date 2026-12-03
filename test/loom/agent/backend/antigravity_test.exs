@@ -312,6 +312,15 @@ defmodule Loom.Agent.Backend.AntigravityTest do
   end
 
   describe "turn end" do
+    test "interrupted before the engine said a word, the cancelled reply does not restart it" do
+      {:ok, handle} = Antigravity.interrupt(ready(%{announced?: false}))
+
+      {_handle, out} =
+        feed(handle, [message_chunk("late"), reply(7, %{"stopReason" => "cancelled"})])
+
+      refute Enum.any?(events(out), &match?({:status, _}, &1))
+    end
+
     test "the reply to an interrupt we asked for is silent" do
       {:ok, handle} = Antigravity.interrupt(ready())
       {handle, out} = feed(handle, reply(7, %{"stopReason" => "cancelled"}))
