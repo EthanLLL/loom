@@ -238,12 +238,12 @@ defmodule Loom.Agent.Backend.Codex do
   # Unlike Claude Code, the app-server does not run slash commands: `/compact`
   # sent as a turn is read by the model as text (measured: it replied "OK" and
   # nothing was compacted). So the exact command is turned into the RPC.
-  # Anything else — `/compact` merged with other queued lines, say — stays text.
+  # Anything else — `/compact` inside a longer message, say — stays text.
   defp compact?(text), do: String.trim(text) == "/compact"
 
   @impl Backend
   def steer(%{turn_id: nil}, _text, _ref) do
-    # No turn to join. The session falls back to starting one.
+    # No turn to join.
     {:error, "no running codex turn to steer"}
   end
 

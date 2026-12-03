@@ -4,8 +4,12 @@ defmodule Loom.Agent.Backend do
 
   Loom does not run an agent loop of its own. A session binds to one backend
   conversation for life and this module is the only thing that knows how to talk
-  to it. Everything above it — the queue, event numbering, the transcript, the
+  to it. Everything above it — status, event numbering, the transcript, the
   channel — is backend-agnostic.
+
+  An adapter passes requests through and translates what its engine says, no
+  more: no guards, no swallowed messages, no timers of its own, no kills. The
+  session's status follows only what the adapter reports.
 
   See `docs/backends.md` for the measured protocol details and why
   each of these callbacks has the shape it does.
@@ -13,9 +17,9 @@ defmodule Loom.Agent.Backend do
   ## run_turn starts a turn; steer joins one
 
   `run_turn/2` means *start a turn now* and is only called when none is running.
-  `steer/2` injects a message into the turn that **is** running — and both
-  backends do that natively, which is worth spelling out because it was measured
-  rather than assumed:
+  `steer/3` injects a message into the turn that **is** running — and every
+  backend does that natively, which is worth spelling out because it was
+  measured rather than assumed:
 
     * Claude Code takes it on stdin and injects it at the next tool-result
       boundary. Measured: a message sent 16 s into a five-step shell task was
@@ -28,11 +32,8 @@ defmodule Loom.Agent.Backend do
       being misdelivered.
 
   So a message typed while the agent is working reaches it *during* that turn.
-  Holding it in a queue until the turn ended would throw that away — the whole
-  point of typing "no, not like that" is that it lands before the work is done.
-
-  The session still keeps a queue, but only for `:interrupted`: there is no
-  running turn to join, so those messages wait for the user to continue.
+  Holding it until the turn ended would throw that away — the whole point of
+  typing "no, not like that" is that it lands before the work is done.
 
   ## Two very different process models, one contract
 
@@ -106,7 +107,14 @@ defmodule Loom.Agent.Backend do
       way.
     * `{:ended, reason, payload}` — the engine says it is over, `reason` one
       of `:completed` (payload: `stop_reason`, `usage`, `context_tokens`,
-      `context_window`) or `:failed` (payload: `reason`, a string).
+      `context_window`), `:failed` (payload: `reason`, a string) or
+      `:interrupted`. Only from an explicit signal of the engine's; an end
+      with no turn running is the session's to ignore.
+    * `{:undelivered, ref, message}` — the engine refused a steer after
+      `steer/3` had returned; `ref` is the one it was given.
+
+  There is no `{:event, :status, _}`: only the session says what its status
+  is, and it drops one.
 
   Everything else is content, in two kinds, because the existing client
   protocol has two layers and they are not interchangeable:
@@ -181,17 +189,14 @@ defmodule Loom.Agent.Backend do
   @callback steer(handle, text :: String.t(), ref :: term()) :: {:ok, handle} | {:error, term()}
 
   @doc """
-  Abort the running turn, equivalent to pressing escape.
+  Ask the engine to abort the running turn, equivalent to pressing escape.
 
-  The queue is not this callback's business: the session keeps it and waits for
-  the user to type before draining it, so that stopping the agent never makes
-  something else immediately start.
-
-  A turn aborted this way must surface as a `:turn_aborted` event, never as an
-  error. Claude Code reports a graceful interrupt as `result/error_during_execution`,
-  which is a lie, so its `decode/2` swallows the result of an interrupt it asked
-  for and the session reports the stop itself. (Killing would avoid the lie but
-  throw away the warm process.)
+  The contract: after this returns `{:ok, _}`, `decode/2` eventually produces
+  `{:ended, :interrupted, _}` for the turn — the engine's own answer to the
+  stop, or, when the prompt never reached it (still booting), the adapter's.
+  Claude Code reports a graceful interrupt as `result/error_during_execution`,
+  which is a lie, so its adapter reads the `terminal_reason` instead. (Killing
+  would avoid the lie but throw away the warm process.)
   """
   @callback interrupt(handle) :: {:ok, handle} | {:error, term()}
 

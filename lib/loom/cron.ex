@@ -21,8 +21,9 @@ defmodule Loom.Cron do
 
   - A minute missed while loom was down is skipped, not caught up: the next
     match is counted from boot.
-  - A target that is busy gets the prompt the way a typed message would: steered
-    into the running turn, or queued.
+  - A target that is busy gets the prompt the way a typed message would:
+    steered into the running turn, or marked undelivered if the backend
+    refuses it.
   """
   use GenServer
 

@@ -174,8 +174,6 @@ defmodule LoomWeb.AgentSessionController do
       created_at: info.created_at,
       last_active_at: info.last_active_at,
       status: info.status,
-      queued: info.queued,
-      queue: info.queue,
       usage: info.usage,
       context_tokens: info.context_tokens,
       context_window: info.context_window,

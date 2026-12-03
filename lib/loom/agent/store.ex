@@ -499,7 +499,9 @@ defmodule Loom.Agent.Store do
     Map.new(payload, fn {key, value} -> {atomize(key), decode_value(key, value)} end)
   end
 
-  defp decode_value("status", value) when is_binary(value), do: atomize(value)
+  defp decode_value(key, value) when key in ["status", "reason"] and is_binary(value),
+    do: atomize(value)
+
   defp decode_value(_key, value), do: value
 
   # Falls back to the string when no such atom exists, so one unfamiliar field

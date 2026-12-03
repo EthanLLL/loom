@@ -74,8 +74,8 @@ defmodule Loom.Agent do
   @doc """
   Restore a persisted session's process from disk.
 
-  A session that was mid-turn when the node stopped comes back `:interrupted`
-  with its queue intact: a backend turn dies with this node and cannot be
+  A session that was mid-turn when the node stopped comes back `:idle`, that
+  turn ended as `:restarted`: a backend turn dies with this node and cannot be
   rejoined, and re-sending would duplicate a message the backend already has.
   """
   def restore_session(id), do: start_session(id, restore: true)
@@ -185,7 +185,6 @@ defmodule Loom.Agent do
 
   defdelegate submit(id, text, opts \\ []), to: Session
   defdelegate interrupt(id), to: Session
-  defdelegate drop_queued(id, index), to: Session
   defdelegate rename(id, title), to: Session
   defdelegate move(id, directory), to: Session
   defdelegate set_model(id, model), to: Session
@@ -201,7 +200,7 @@ defmodule Loom.Agent do
   The topic the session list lives on.
 
   Each session broadcasts `{:agent_summary, info}` whenever its header changes —
-  status, title, queue, usage — and `stop_session/1` broadcasts
+  status, title, usage — and `stop_session/1` broadcasts
   `{:agent_removed, id}`. That is everything a sidebar needs, so it never has to
   poll.
   """
@@ -209,8 +208,9 @@ defmodule Loom.Agent do
 
   @doc """
   The topic turn ends are announced on, for `Loom.Push`: `{:turn_ended, id,
-  %{title:, outcome:}}` once a turn is over and nothing queued follows it.
-  `outcome` is `{:ok, last_reply_or_nil}` or `{:error, message}`.
+  %{title:, outcome:}}` once a turn has completed or failed (not when it was
+  stopped or cut short by a restart). `outcome` is `{:ok, last_reply_or_nil}`
+  or `{:error, message}`.
   """
   def turns_topic, do: "turns"
 

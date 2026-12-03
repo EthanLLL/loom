@@ -3,14 +3,19 @@ defmodule Loom.BackendStub do
   A `Loom.Agent.Backend` that reports what it was asked to do and emits whatever
   the test tells it to.
 
-  Session tests are about the queue, status transitions and persistence — none of
-  which should need a real `claude` or `codex` to exercise. The adapters have
-  their own tests against recorded protocol output.
+  Session tests are about status transitions, the transcript and persistence —
+  none of which should need a real `claude` or `codex` to exercise. The adapters
+  have their own tests against recorded protocol output.
 
   The test drives output by sending `{:stub, out}` straight to the session
   process: the session forwards anything it does not recognise to `decode/2`,
-  which hands the list back untouched. So a test can produce any event sequence,
-  in any order, including ones a real backend would never emit.
+  which hands the list back untouched. So a test can produce any sequence of
+  `Loom.Agent.Backend.out` — `{:started, _}`, `{:ended, reason, _}`,
+  `{:undelivered, ref, message}`, events and deltas — in any order, including
+  ones a real backend would never emit.
+
+  `interrupt/1` only reports `:stub_interrupt`; the turn's end is the test's to
+  send, as `{:ended, :interrupted, %{}}`.
   """
 
   @behaviour Loom.Agent.Backend
@@ -61,9 +66,12 @@ defmodule Loom.BackendStub do
   def fail_next_turn, do: GenServer.call(__MODULE__, :fail_next_turn)
 
   @doc """
-  Make the next `steer/2` fail, as Codex does when the turn ended under us.
+  Make the next `steer/3` fail, as Codex does when the turn ended under us.
   """
   def fail_next_steer, do: GenServer.call(__MODULE__, :fail_next_steer)
+
+  @doc "Make the next `interrupt/1` fail."
+  def fail_next_interrupt, do: GenServer.call(__MODULE__, :fail_next_interrupt)
 
   @doc "Make the next `resume/2` fail, as a locked codex thread would."
   def fail_next_resume, do: GenServer.call(__MODULE__, :fail_next_resume)
@@ -79,6 +87,7 @@ defmodule Loom.BackendStub do
        fail_turn: false,
        fail_resume: false,
        fail_steer: false,
+       fail_interrupt: false,
        released: 0,
        last_meta: nil
      }}
@@ -103,9 +112,17 @@ defmodule Loom.BackendStub do
     end
   end
 
+  def handle_call(:fail_next_interrupt, _from, state),
+    do: {:reply, :ok, %{state | fail_interrupt: true}}
+
   def handle_call(:interrupted, _from, state) do
     if state.notify, do: send(state.notify, :stub_interrupt)
-    {:reply, :ok, state}
+
+    if state.fail_interrupt do
+      {:reply, {:error, "stub refused to interrupt"}, %{state | fail_interrupt: false}}
+    else
+      {:reply, :ok, state}
+    end
   end
 
   def handle_call(:fail_next_steer, _from, state), do: {:reply, :ok, %{state | fail_steer: true}}
@@ -181,8 +198,10 @@ defmodule Loom.BackendStub do
 
   @impl Loom.Agent.Backend
   def interrupt(handle) do
-    :ok = GenServer.call(__MODULE__, :interrupted)
-    {:ok, handle}
+    case GenServer.call(__MODULE__, :interrupted) do
+      :ok -> {:ok, handle}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   @impl Loom.Agent.Backend

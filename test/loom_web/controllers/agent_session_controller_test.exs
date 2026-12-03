@@ -78,7 +78,7 @@ defmodule LoomWeb.AgentSessionControllerTest do
       conn = post(conn, ~p"/api/agents", %{backend: "codex", title: "a title"})
       body = json_response(conn, 201)
 
-      for key <- ~w(id title backend backend_label created_at status queued queue
+      for key <- ~w(id title backend backend_label created_at status
                     context_tokens context_window turns) do
         assert Map.has_key?(body, key), "missing #{key}"
       end

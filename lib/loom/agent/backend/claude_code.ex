@@ -204,8 +204,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
 
   @impl Backend
   def steer(%{port: nil}, _text, _ref) do
-    # Nothing is running, so there is nothing to join. The session falls back to
-    # starting a turn.
+    # Nothing is running, so there is nothing to join.
     {:error, "no live claude process to steer"}
   end
 

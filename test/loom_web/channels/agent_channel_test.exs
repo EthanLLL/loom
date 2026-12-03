@@ -105,15 +105,16 @@ defmodule LoomWeb.AgentChannelTest do
       assert BackendStub.await_steer() == "second"
     end
 
-    test "a refused steer comes back queued and is broadcast", %{id: id} do
+    test "a refused steer comes back undelivered and is broadcast", %{id: id} do
       {:ok, _snapshot, socket} = attach(id)
       push(socket, "submit", %{"text" => "first"})
       BackendStub.await_turn()
       BackendStub.fail_next_steer()
 
       ref = push(socket, "submit", %{"text" => "second"})
-      assert_reply ref, :ok, %{status: :queued}
-      assert_push "event", %{kind: :queue, payload: %{queued: 1}}
+      assert_reply ref, :ok, %{status: :undelivered}
+      assert_push "event", %{kind: :user, seq: seq, payload: %{text: "second"}}
+      assert_push "event", %{kind: :undelivered, payload: %{seq: ^seq}}
     end
 
     test "a submit with no text is rejected rather than crashing the channel", %{id: id} do
@@ -153,37 +154,32 @@ defmodule LoomWeb.AgentChannelTest do
   end
 
   describe "interrupting" do
-    test "stops the turn and keeps anything parked", %{id: id} do
+    test "is passed on; the turn ends when the backend says so", %{id: id} do
       {:ok, _snapshot, socket} = attach(id)
       push(socket, "submit", %{"text" => "a long job"})
       BackendStub.await_turn()
-      BackendStub.fail_next_steer()
-      push(socket, "submit", %{"text" => "parked"})
 
       ref = push(socket, "interrupt", %{})
       assert_reply ref, :ok
+      assert_receive :stub_interrupt
+      refute_push "event", %{kind: :status, payload: %{status: :idle}}
 
-      assert_push "event", %{kind: :status, payload: %{status: :interrupted, queued: 1}}
+      [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
+      send(pid, {:stub, [{:ended, :interrupted, %{}}]})
+      assert_push "event", %{kind: :turn_done, payload: %{reason: :interrupted}}
+      assert_push "event", %{kind: :status, payload: %{status: :idle}}
       BackendStub.refute_turn()
     end
 
-    test "a parked message can be dropped from the client", %{id: id} do
+    test "a refusal reaches the client", %{id: id} do
       {:ok, _snapshot, socket} = attach(id)
-      push(socket, "submit", %{"text" => "running"})
+      push(socket, "submit", %{"text" => "a long job"})
       BackendStub.await_turn()
-      BackendStub.fail_next_steer()
-      push(socket, "submit", %{"text" => "stale"})
-      assert_push "event", %{kind: :queue, payload: %{queued: 1}}
+      BackendStub.fail_next_interrupt()
 
-      ref = push(socket, "drop_queued", %{"index" => 0})
-      assert_reply ref, :ok
-      assert_push "event", %{kind: :queue, payload: %{queued: 0}}
-    end
-
-    test "dropping an index that is not there is an error, not a crash", %{id: id} do
-      {:ok, _snapshot, socket} = attach(id)
-      ref = push(socket, "drop_queued", %{"index" => 7})
-      assert_reply ref, :error, %{reason: "out_of_range"}
+      ref = push(socket, "interrupt", %{})
+      assert_reply ref, :error, %{reason: reason}
+      assert reason =~ "refused"
     end
   end
 

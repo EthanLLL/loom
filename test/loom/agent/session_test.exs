@@ -1,11 +1,11 @@
 defmodule Loom.Agent.SessionTest do
   @moduledoc """
-  What the session owns now that the backend owns the agent loop: the queue, the
-  status it implies, the transcript, and the header that survives a restart.
+  What the session owns now that the backend owns the agent loop: the status,
+  the transcript, and the header that survives a restart.
 
-  The rules under test are the ones in `docs/architecture.md` §2.2, and
-  the one that is easy to get wrong is the asymmetry: a turn ending drains the
-  queue, an interrupt does not.
+  The rules under test are the ones in `docs/architecture.md` §2.2: only a
+  user's message starts a turn, and only the backend's word starts and ends one
+  after that — a stop included.
   """
   # Not async: the stub has a fixed name and the backend map is global config.
   use ExUnit.Case, async: false
@@ -131,24 +131,44 @@ defmodule Loom.Agent.SessionTest do
       assert {:ok, :steered} = Agent.submit(id, "actually, not like that")
 
       assert BackendStub.await_steer() == "actually, not like that"
-      # Not a new turn, and nothing parked.
+      # Not a new turn.
       BackendStub.refute_turn()
-      assert Agent.info(id).queued == 0
+      assert Agent.info(id).status == :starting
     end
 
-    test "a refused steer falls back to the queue rather than being lost" do
+    test "a refused steer is marked undelivered, and nothing tries it again" do
       # Codex refuses when the turn ended between us deciding to steer and the
-      # call landing. Late beats lost.
+      # call landing.
       id = new_session()
+      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
       Agent.submit(id, "first")
       BackendStub.await_turn()
       BackendStub.fail_next_steer()
 
-      assert {:ok, :queued} = Agent.submit(id, "second")
-      assert Agent.info(id).queue == ["second"]
+      assert {:ok, :undelivered} = Agent.submit(id, "second")
+      assert_receive {:agent_event, ^id, %{kind: :user, seq: seq, payload: %{text: "second"}}}
+      assert_receive {:agent_event, ^id, %{kind: :undelivered, payload: %{seq: ^seq}}}
+      assert Agent.info(id).status == :starting
 
       finish_turn(id)
-      assert BackendStub.await_turn() == "second"
+      BackendStub.refute_turn()
+      refute Map.has_key?(Agent.info(id), :queue)
+    end
+
+    test "a steer the backend refuses later is marked undelivered by its ref" do
+      id = new_session()
+      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
+      Agent.submit(id, "first")
+      BackendStub.await_turn()
+      assert {:ok, :steered} = Agent.submit(id, "second")
+      assert_receive {:agent_event, ^id, %{kind: :user, seq: seq, payload: %{text: "second"}}}
+
+      backend_sends(id, [{:undelivered, seq, "throttled"}])
+
+      assert_receive {:agent_event, ^id,
+                      %{kind: :undelivered, payload: %{seq: ^seq, message: "throttled"}}}
+
+      assert Agent.info(id).status == :starting
     end
 
     test "a turn ending with an empty queue goes idle" do
@@ -161,33 +181,29 @@ defmodule Loom.Agent.SessionTest do
       BackendStub.refute_turn()
     end
 
-    test "a backend that refuses to start reports it and stays idle" do
+    test "a backend that refuses to start reports it, marks the message, and stays idle" do
       id = new_session()
       Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
       BackendStub.fail_next_turn()
 
-      Agent.submit(id, "go")
+      assert {:ok, :undelivered} = Agent.submit(id, "go")
 
+      assert_receive {:agent_event, ^id, %{kind: :user, seq: seq}}, 500
       assert_receive {:agent_event, ^id, %{kind: :error, payload: %{message: message}}}, 500
       assert message =~ "stub refused"
+      assert_receive {:agent_event, ^id, %{kind: :undelivered, payload: %{seq: ^seq}}}, 500
       assert Agent.info(id).status == :idle
-
-      # The message must not be lost: dropping it because the backend hiccuped
-      # throws away work the user cannot get back.
-      assert Agent.info(id).queue == ["go"]
+      refute_receive {:agent_event, ^id, %{kind: :status}}, 100
     end
 
-    test "a message kept after a failed start goes out with the next one" do
+    test "after a failed start the next message goes out on its own" do
       id = new_session()
       BackendStub.fail_next_turn()
       Agent.submit(id, "first attempt")
-      # The stub reports the attempt before refusing it; consume that so the
-      # assertion below sees the retry and not the failure.
       assert BackendStub.await_turn() == "first attempt"
-      assert_eventually(fn -> Agent.info(id).status == :idle end)
 
       assert {:ok, :started} = Agent.submit(id, "try again")
-      assert BackendStub.await_turn() == "first attempt\n\ntry again"
+      assert BackendStub.await_turn() == "try again"
     end
   end
 
@@ -240,10 +256,10 @@ defmodule Loom.Agent.SessionTest do
       assert {:error, {:not_an_attachment, "/etc/passwd"}} =
                Agent.submit(id, "read this", files: ["/etc/passwd"])
 
-      BackendStub.refute_turn()
       # Refused outright rather than sent without the attachment: a message
       # whose subject silently vanished is worse than an error.
-      assert Agent.info(id).queue == []
+      BackendStub.refute_turn()
+      assert {:ok, %{events: []}} = Agent.attach(id, 0)
     end
 
     test "a mid-turn message carries its attachments into the running turn" do
@@ -266,49 +282,34 @@ defmodule Loom.Agent.SessionTest do
       {:ok, id: id}
     end
 
-    test "stops the turn and starts nothing else", %{id: id} do
+    test "is passed to the backend and changes nothing until it ends the turn", %{id: id} do
       assert :ok = Agent.interrupt(id)
       assert_receive :stub_interrupt, 500
+      assert Agent.info(id).status == :starting
 
-      assert Agent.info(id).status == :interrupted
-      # Stopping the agent must not immediately start something else.
-      BackendStub.refute_turn()
+      backend_sends(id, [{:started, %{}}])
+      assert :ok = Agent.interrupt(id)
+      assert Agent.info(id).status == :running
+      refute_receive {:agent_event, ^id, %{kind: :turn_done}}, 100
     end
 
-    test "anything already parked stays parked, it is not sent on the way out", %{id: id} do
-      # A message only ends up parked when steering refused it. Stopping the
-      # agent must not then quietly deliver it.
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "parked")
-      assert Agent.info(id).queued == 1
-
+    test "the backend's end is the stop, and nothing else starts", %{id: id} do
       Agent.interrupt(id)
+      backend_sends(id, [{:ended, :interrupted, %{}}])
 
-      assert Agent.info(id).queued == 1
-      BackendStub.refute_turn()
-      BackendStub.refute_steer()
-    end
-
-    test "typing is how a stopped session continues, and it carries the parked", %{id: id} do
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "parked")
-      Agent.interrupt(id)
-
-      assert {:ok, :started} = Agent.submit(id, "actually, do this instead")
-
-      # No resume button, no continue/discard prompt: one code path.
-      assert BackendStub.await_turn() == "parked\n\nactually, do this instead"
-      assert Agent.info(id).queued == 0
-    end
-
-    test "tells clients why it stopped", %{id: id} do
-      Agent.interrupt(id)
-
-      assert_receive {:agent_event, ^id,
-                      %{kind: :status, payload: %{status: :interrupted, message: message}}},
+      assert_receive {:agent_event, ^id, %{kind: :turn_done, payload: %{reason: :interrupted}}},
                      500
 
-      assert message =~ "interrupted"
+      assert_receive {:agent_event, ^id, %{kind: :status, payload: %{status: :idle}}}, 500
+      assert Agent.info(id).status == :idle
+      assert Agent.info(id).turns == 1
+      BackendStub.refute_turn()
+    end
+
+    test "a refusal is returned and the turn goes on", %{id: id} do
+      BackendStub.fail_next_interrupt()
+      assert {:error, "stub refused to interrupt"} = Agent.interrupt(id)
+      assert Agent.info(id).status == :starting
     end
 
     test "interrupting an idle session is a no-op", %{id: id} do
@@ -316,20 +317,6 @@ defmodule Loom.Agent.SessionTest do
       assert Agent.info(id).status == :idle
       assert Agent.interrupt(id) == :ok
       refute_receive :stub_interrupt, 100
-    end
-
-    test "a parked message can be dropped so a stale one need not be sent", %{id: id} do
-      # They were written for a trajectory that no longer exists.
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "stale")
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "also stale")
-      Agent.interrupt(id)
-
-      assert :ok = Agent.drop_queued(id, 0)
-      assert Agent.info(id).queue == ["also stale"]
-
-      assert {:error, :out_of_range} = Agent.drop_queued(id, 5)
     end
   end
 
@@ -382,7 +369,7 @@ defmodule Loom.Agent.SessionTest do
       id = new_session()
       Agent.submit(id, "hello")
       BackendStub.await_turn()
-      :ok = Agent.interrupt(id)
+      backend_sends(id, [{:ended, :interrupted, %{}}])
       assert Agent.info(id).unread
 
       Agent.stop_session(id)
@@ -517,17 +504,49 @@ defmodule Loom.Agent.SessionTest do
       assert Agent.info(id).status == :idle
     end
 
-    test "a failed turn still drains a waiting queue" do
-      # The user's follow-up should not be stranded by a backend hiccup.
+    test "a completed turn says so, then goes idle" do
       id = new_session()
+      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
       Agent.submit(id, "go")
       BackendStub.await_turn()
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "and then this")
+      finish_turn(id, %{stop_reason: "end_turn"})
 
-      backend_sends(id, [{:ended, :failed, %{reason: "boom"}}])
+      assert_receive {:agent_event, ^id,
+                      %{kind: :turn_done, payload: %{reason: :completed, stop_reason: "end_turn"}}},
+                     500
 
-      assert BackendStub.await_turn() == "and then this"
+      assert_receive {:agent_event, ^id, %{kind: :status, payload: %{status: :idle}}}, 500
+      # Read back from disk with its reason intact.
+      assert %{payload: %{reason: :completed}} =
+               Enum.find(Store.read_events(id, 100), &(&1.kind == :turn_done))
+    end
+
+    test "an end with no turn running changes nothing" do
+      # A backend process exiting between turns, or Codex's app-server
+      # restarting under an idle session.
+      id = new_session()
+      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
+      backend_sends(id, [{:ended, :failed, %{reason: "exited"}}])
+
+      refute_receive {:agent_event, ^id, _}, 100
+      assert %{status: :idle, turns: 0, unread: false} = Agent.info(id)
+    end
+
+    test "a turn the backend starts on its own is shown as it is" do
+      # Claude Code runs a turn of its own for a steer that outlived a stop.
+      id = new_session()
+      backend_sends(id, [{:started, %{}}])
+      assert Agent.info(id).status == :running
+
+      finish_turn(id)
+      assert %{status: :idle, turns: 1} = Agent.info(id)
+    end
+
+    test "a status event from the backend is not the session's status" do
+      id = new_session()
+      backend_sends(id, [{:event, :status, %{status: :running}}])
+      assert Agent.info(id).status == :idle
+      assert {:ok, %{events: []}} = Agent.attach(id, 0)
     end
   end
 
@@ -574,14 +593,27 @@ defmodule Loom.Agent.SessionTest do
       assert Agent.info(id).status == :starting
     end
 
-    test "an interrupted session also releases eventually" do
+    test "a stopped turn also releases eventually" do
       id = new_session()
       [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
       Agent.submit(id, "go")
       BackendStub.await_turn()
       Agent.interrupt(id)
+      assert :sys.get_state(pid).release_timer == nil
 
+      backend_sends(id, [{:ended, :interrupted, %{}}])
       assert :sys.get_state(pid).release_timer != nil
+    end
+
+    test "a turn the backend starts on its own cancels the release" do
+      id = new_session()
+      [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
+      Agent.submit(id, "go")
+      BackendStub.await_turn()
+      finish_turn(id)
+
+      backend_sends(id, [{:started, %{}}])
+      assert :sys.get_state(pid).release_timer == nil
     end
   end
 
@@ -709,20 +741,18 @@ defmodule Loom.Agent.SessionTest do
       assert_receive {:agent_event, ^id, %{kind: :status, payload: %{status: :idle}}}, 500
     end
 
-    test "a parked message is broadcast so every device shows it" do
+    test "a status event carries the status alone" do
       id = new_session()
       Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
       Agent.submit(id, "go")
-      BackendStub.await_turn()
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "parked")
 
-      assert_receive {:agent_event, ^id, %{kind: :queue, payload: %{queued: 1}}}, 500
+      assert_receive {:agent_event, ^id, %{kind: :status, payload: payload}}, 500
+      assert payload == %{status: :starting}
     end
   end
 
   describe "announcing turn ends" do
-    # What `Loom.Push` notifies with: once a turn is over and nothing follows it.
+    # What `Loom.Push` notifies with: once a turn has completed or failed.
     test "carries the title and the turn's last reply" do
       id = new_session()
       Phoenix.PubSub.subscribe(Loom.PubSub, Agent.turns_topic())
@@ -752,28 +782,14 @@ defmodule Loom.Agent.SessionTest do
       assert_receive {:turn_ended, ^id, %{outcome: {:error, "boom"}}}, 500
     end
 
-    test "not while a queued message is about to start the next turn" do
-      id = new_session()
-      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.turns_topic())
-      Agent.submit(id, "go")
-      BackendStub.await_turn()
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "parked")
-
-      finish_turn(id)
-      assert BackendStub.await_turn() == "parked"
-      refute_receive {:turn_ended, ^id, _}, 100
-
-      finish_turn(id)
-      assert_receive {:turn_ended, ^id, %{outcome: {:ok, nil}}}, 500
-    end
-
     test "not on an interrupt" do
       id = new_session()
       Phoenix.PubSub.subscribe(Loom.PubSub, Agent.turns_topic())
       Agent.submit(id, "go")
       BackendStub.await_turn()
       :ok = Agent.interrupt(id)
+      backend_sends(id, [{:ended, :interrupted, %{}}])
+      assert Agent.info(id).status == :idle
       refute_receive {:turn_ended, ^id, _}, 200
     end
   end
@@ -865,7 +881,7 @@ defmodule Loom.Agent.SessionTest do
       Agent.submit(id, "again")
       BackendStub.await_turn()
       write_output(id, "half.csv", "a")
-      Agent.interrupt(id)
+      backend_sends(id, [{:ended, :interrupted, %{}}])
       assert [_, %{files: [%{path: "half.csv"}]}] = output_events(id)
     end
 

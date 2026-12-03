@@ -4,33 +4,37 @@ defmodule Loom.Agent.Session do
   one Codex thread.
 
   Loom no longer runs an agent loop. This process owns everything the backend
-  does not: the queue of user messages, event numbering, the replayable
-  transcript, the title, and status. The agent loop, the tools, the context
-  window and the system prompt all belong to the backend now — see
-  `docs/backends.md`.
+  does not: event numbering, the replayable transcript, the title, and status.
+  The agent loop, the tools, the context window and the system prompt all
+  belong to the backend now — see `docs/backends.md`.
+
+  ## Status is what the backend said
+
+  Three statuses: `:idle`, `:starting` (a prompt handed to the backend, which
+  has not said the turn started) and `:running` (it has, and has not said it
+  ended). Only a user's message starts a turn: handed over, `:idle` becomes
+  `:starting`. Everything after is the backend's word — `{:started, _}` and
+  `{:ended, reason, _}` from `Loom.Agent.Backend.decode/2` — and an end with no
+  turn running is only logged. The session never declares a turn over itself,
+  and keeps no messages back.
 
   ## A message typed mid-turn joins that turn
 
-  Both backends inject a mid-turn message into the running turn — Claude Code at
-  the next tool-result boundary, Codex immediately via `turn/steer` (both
+  Every backend injects a mid-turn message into the running turn — Claude Code
+  at the next tool-result boundary, Codex immediately via `turn/steer` (both
   measured; see `Loom.Agent.Backend`). So a message that arrives while the agent
-  is working is handed straight over rather than queued: the point of typing "no,
-  not like that" is that it lands before the work is finished.
+  is working is handed straight over: the point of typing "no, not like that" is
+  that it lands before the work is finished.
 
-  The queue therefore exists for exactly one case — `:interrupted`, where no turn
-  is running to join. Those messages wait, and go out merged with whatever the
-  user types next; three things said at once should reach the model together,
-  because the third is usually the one that overrules the first two.
+  A message the backend refuses, to start a turn or to join one, is marked
+  undelivered (an `:undelivered` event naming its seq) and is not retried,
+  queued or merged with the next one.
 
-  If steering fails (Codex refuses when the turn ended under us) the message
-  falls back to the queue and the next turn carries it. Late beats lost.
+  ## Stopping is a request
 
-  ## Interrupting parks the queue instead of draining it
-
-  `interrupt/1` stops the turn and moves to `:interrupted`, whose only purpose is
-  to suppress the "idle and the queue is not empty, so start a turn" rule. If an
-  interrupt drained the queue, stopping the agent would immediately start
-  something else, which is not what pressing escape means.
+  `interrupt/1` passes the stop to the backend and changes nothing here. The
+  backend's contract is to end the turn `:interrupted`, and that end is what
+  moves the session to `:idle`.
 
   ## The backend is kept warm, then let go
 
@@ -45,21 +49,16 @@ defmodule Loom.Agent.Session do
   once instead of on the timer, so changed config is read on the next turn. A
   session that is mid-turn sets `reload_after_turn` and lets go when it ends.
 
-  To continue, the user types. That submission merges with whatever was parked,
-  so there is no resume button, no "continue or discard" prompt, and no second
-  code path — recovery *is* an ordinary submit.
-
-  ## A restart mid-turn is an interrupt, not a resume
+  ## A restart mid-turn ends the turn, not resumes it
 
   The old loop could pick a turn back up after a crash because it owned the loop.
   A backend turn is a child process of this node, so it dies with the node and
   cannot be rejoined. Re-submitting is worse than it looks: the user's message is
   already in the backend's own history, so the model would see it twice.
 
-  So a session found mid-turn on disk comes back `:interrupted` with its queue
-  intact, and says so. The user supplies the next message and continues, exactly
-  as after a deliberate interrupt. Codex daemon mode would restore the old
-  behaviour and is noted as future work.
+  So a session found mid-turn on disk ends that turn as it comes back, with a
+  `:turn_done` of reason `:restarted`, and is `:idle`. A clean stop and a crash
+  take the same path: the header keeps the status it had either way.
 
   ## Fan-out to several devices
 
@@ -101,9 +100,13 @@ defmodule Loom.Agent.Session do
   # pays a ~4 s cold start, cheap beside a warm process's memory.
   @idle_release_ms :timer.minutes(5)
 
-  # What counts as the session being used, for `last_active_at`. Not `:status`:
-  # a restart restores every session, and must not make them all "just now".
+  # What counts as the session being used, for `last_active_at`. Not `:status`,
+  # nor the end a restart gives a turn it cut short: a restart restores every
+  # session, and must not make them all "just now". See `activity?/1`.
   @activity [:user, :assistant_text, :turn_done]
+
+  # A turn is under way: handed to the backend, and not yet ended by it.
+  @busy [:starting, :running]
 
   # ── Public API ──────────────────────────────────────────────────────────
 
@@ -114,9 +117,9 @@ defmodule Loom.Agent.Session do
   @doc """
   Submit a user message.
 
-  Always accepted. Returns `{:ok, :started}` if it begins a turn immediately or
-  `{:ok, :queued}` if it is waiting for the current turn — or for the user to
-  continue, when the session is `:interrupted`.
+  Always recorded. Returns `{:ok, :started}` if it began a turn, `{:ok,
+  :steered}` if it was handed to the one running, and `{:ok, :undelivered}` if
+  the backend refused it, which the transcript says as well.
 
   `opts` accepts `:origin` (which device sent it), `:client_msg_id` (so the
   sender can reconcile its optimistic bubble with the broadcast one) and
@@ -126,20 +129,11 @@ defmodule Loom.Agent.Session do
   def submit(id, text, opts \\ []), do: GenServer.call(via(id), {:submit, text, opts})
 
   @doc """
-  Stop the running turn, like pressing escape.
-
-  Queued messages are kept, not sent. See the moduledoc.
+  Ask the backend to stop the running turn, like pressing escape. `:ok` once
+  it has the request, or `{:error, reason}` if it refused. Either way the
+  status is unchanged until the backend ends the turn. See the moduledoc.
   """
   def interrupt(id), do: GenServer.call(via(id), :interrupt)
-
-  @doc """
-  Discard one queued message by its position, oldest first.
-
-  Worth having because a message queued before an interrupt was written for a
-  trajectory that no longer exists, and the alternative is forcing the user to
-  send it anyway.
-  """
-  def drop_queued(id, index), do: GenServer.call(via(id), {:drop_queued, index})
 
   @doc """
   Rename the session.
@@ -322,7 +316,6 @@ defmodule Loom.Agent.Session do
           # events already on disk; resuming from it would reissue seqs the
           # browser has seen, and it drops them as duplicates.
           seq: max(meta[:seq] || 0, last_seq(transcript)),
-          queue: restore_queue(meta[:queue]),
           usage: meta[:usage],
           context_tokens: meta[:context_tokens] || 0,
           context_window: meta[:context_window],
@@ -335,11 +328,10 @@ defmodule Loom.Agent.Session do
 
       if meta[:status] in ["running", "starting"] do
         # It was mid-turn when the node stopped. The turn went with it and
-        # cannot be rejoined, so say so and wait for the user rather than
-        # re-sending a message the backend has already recorded.
-        {:ok, interrupted(state, "the session was interrupted by a restart")}
+        # cannot be rejoined; re-sending would repeat a message the backend
+        # has already recorded. See the moduledoc.
+        {:ok, end_turn(%{state | status: :running}, :restarted, %{})}
       else
-        state = %{state | status: restore_status(meta[:status])}
         announce(state)
         {:ok, state}
       end
@@ -373,9 +365,6 @@ defmodule Loom.Agent.Session do
     end
   end
 
-  defp restore_status("interrupted"), do: :interrupted
-  defp restore_status(_other), do: :idle
-
   # A header written before directories existed, or edited by hand into
   # something that is not a path, is at the root.
   defp restore_directory(directory) do
@@ -384,9 +373,6 @@ defmodule Loom.Agent.Session do
       {:error, _} -> ""
     end
   end
-
-  defp restore_queue(queue) when is_list(queue), do: Enum.filter(queue, &is_binary/1)
-  defp restore_queue(_other), do: []
 
   defp blank_state(id) do
     %{
@@ -409,9 +395,6 @@ defmodule Loom.Agent.Session do
       # is fine: a client that reattaches also discards its streaming buffers.
       delta_seq: 0,
       truncated_before: nil,
-      # User messages waiting for the current turn to end, oldest first. On disk
-      # too: a restart must not drain a queue the user deliberately parked.
-      queue: [],
       logs: nil,
       # Straight from the backend's own report. No token counting here any more.
       usage: nil,
@@ -458,31 +441,13 @@ defmodule Loom.Agent.Session do
     end
   end
 
-  def handle_call(:interrupt, _from, %{status: status} = state)
-      when status in [:idle, :interrupted] do
-    {:reply, :ok, state}
-  end
+  def handle_call(:interrupt, _from, %{status: :idle} = state), do: {:reply, :ok, state}
 
+  # Passed on, and nothing more: the turn is over when the backend says so.
   def handle_call(:interrupt, _from, state) do
     case Backend.impl(state.backend).interrupt(state.handle) do
-      {:ok, handle} ->
-        # Whatever the turn wrote before it was stopped is still the user's.
-        state = collect_outputs(%{state | handle: handle})
-        {:reply, :ok, interrupted(state, "interrupted")}
-
-      {:error, reason} ->
-        # The turn may well be dead anyway, but claiming it stopped when the
-        # backend says otherwise would leave the UI lying.
-        {:reply, {:error, reason}, state}
-    end
-  end
-
-  def handle_call({:drop_queued, index}, _from, state) do
-    if index >= 0 and index < length(state.queue) do
-      state = Map.update!(state, :queue, &List.delete_at(&1, index))
-      {:reply, :ok, persist_and_broadcast_queue(state)}
-    else
-      {:reply, {:error, :out_of_range}, state}
+      {:ok, handle} -> {:reply, :ok, %{state | handle: handle}}
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -578,8 +543,7 @@ defmodule Loom.Agent.Session do
   # ── Backend output ──────────────────────────────────────────────────────
 
   @impl true
-  def handle_info(:release_backend, %{status: status} = state)
-      when status in [:starting, :running] do
+  def handle_info(:release_backend, %{status: status} = state) when status in @busy do
     # A turn started between the timer firing and this landing. Leave it alone
     # and try again when that turn ends.
     {:noreply, %{state | release_timer: nil}}
@@ -589,8 +553,7 @@ defmodule Loom.Agent.Session do
     {:noreply, release_backend(state)}
   end
 
-  def handle_info(:reload_backend, %{status: status} = state)
-      when status in [:starting, :running] do
+  def handle_info(:reload_backend, %{status: status} = state) when status in @busy do
     {:noreply, %{state | reload_after_turn: true}}
   end
 
@@ -624,23 +587,16 @@ defmodule Loom.Agent.Session do
   def terminate(_reason, state) do
     # Take the backend down with us: a `claude` process left running would keep
     # editing files for a conversation nobody is watching, and a codex thread
-    # left claimed cannot be reopened.
+    # left claimed cannot be reopened. The status is written as it is, so a
+    # turn this cuts short is ended on restore, as after a crash.
     if state.handle, do: Backend.impl(state.backend).stop(state.handle)
 
-    # Record that we are not mid-turn, so a restart does not report a
-    # deliberately stopped session as interrupted. A hard crash skips this and
-    # leaves `status` as it was — which is what makes the restart notice.
-    write_meta(%{state | status: settled_status(state)})
+    write_meta(state)
     Store.close_logs(state.logs)
     :ok
   catch
     _, _ -> :ok
   end
-
-  # An interrupted session stays interrupted across a restart: its queue is
-  # parked and the user has not continued yet.
-  defp settled_status(%{status: :interrupted}), do: :interrupted
-  defp settled_status(_state), do: :idle
 
   # ── The turn ────────────────────────────────────────────────────────────
 
@@ -652,7 +608,7 @@ defmodule Loom.Agent.Session do
 
   # Shown like any message (the client is waiting for its `:user` event to
   # replace the optimistic bubble), then answered by loom itself. The backend
-  # never sees it, so the turn state and the queue are untouched.
+  # never sees it, so the turn state is untouched.
   defp reload(state, text, opts) do
     Loom.Agent.reload_backends()
     state = state |> echo(text, opts) |> emit(:reload_requested, %{})
@@ -700,22 +656,42 @@ defmodule Loom.Agent.Session do
 
     # What the backend receives differs from what is displayed: it needs the
     # paths, the user does not want to read them.
-    message = Files.prompt(text, files)
+    deliver(state, Files.prompt(text, files))
+  end
 
-    case state.status do
-      status when status in [:starting, :running] ->
-        # Hand it straight over: both backends inject it into the turn that is
-        # running. Queuing it would waste the one thing that makes typing
-        # mid-turn useful. It only joins the queue if steering is refused.
-        steer(state, message)
-
-      _ ->
-        # Covers `:interrupted` as well as `:idle`: typing is how an
-        # interrupted session continues, and anything parked goes out merged
-        # with this message.
-        state = Map.update!(state, :queue, &(&1 ++ [message]))
-        {:reply, {:ok, :started}, drain(state)}
+  # Handed over once: mid-turn it joins the turn, otherwise it starts one. A
+  # refusal marks it undelivered, by the seq of its `:user` event (the one just
+  # emitted), and nothing tries again. The ref lets a backend that refuses a
+  # steer only later name it.
+  defp deliver(%{status: status, seq: seq} = state, message) when status in @busy do
+    case Backend.impl(state.backend).steer(state.handle, message, seq) do
+      {:ok, handle} -> {:reply, {:ok, :steered}, %{state | handle: handle}}
+      {:error, reason} -> {:reply, {:ok, :undelivered}, undelivered(state, seq, reason)}
     end
+  end
+
+  defp deliver(%{seq: seq} = state, message) do
+    case Backend.impl(state.backend).run_turn(state.handle, message) do
+      {:ok, handle} ->
+        # `:starting` rather than `:running`: Claude Code takes seconds to boot
+        # before it says anything, and a UI with no state for that gap looks
+        # hung. The backend's `{:started, _}` moves us to `:running`.
+        state = %{state | handle: handle} |> cancel_release() |> set_status(:starting)
+        {:reply, {:ok, :started}, state}
+
+      {:error, reason} ->
+        state =
+          state
+          |> emit(:error, %{message: "could not start the turn: #{inspect(reason)}"})
+          |> undelivered(seq, reason)
+
+        {:reply, {:ok, :undelivered}, state}
+    end
+  end
+
+  defp undelivered(state, seq, reason) do
+    message = if is_binary(reason), do: reason, else: inspect(reason)
+    emit(state, :undelivered, %{seq: seq, message: message})
   end
 
   defp consume(state, out), do: Enum.reduce(out, state, &apply_out(&2, &1))
@@ -731,100 +707,64 @@ defmodule Loom.Agent.Session do
     %{state | delta_seq: delta_seq}
   end
 
+  # From `:idle` too: Claude Code runs a turn of its own for a message that
+  # outlived a stop, and that is shown as it happens.
   defp apply_out(state, {:started, _payload}) do
-    set_status(state, :running)
+    state |> cancel_release() |> set_status(:running)
   end
 
-  defp apply_out(state, {:ended, :completed, payload}) do
-    state
-    |> record_usage(payload)
-    |> collect_outputs()
-    |> emit(:turn_done, Map.take(payload, [:stop_reason, :context_tokens, :context_window]))
-    |> finish_turn()
+  defp apply_out(%{status: status} = state, {:ended, reason, payload}) when status in @busy do
+    end_turn(state, reason, payload)
   end
 
-  defp apply_out(state, {:ended, :failed, payload}) do
-    state
-    |> collect_outputs()
-    |> emit(:error, %{message: failure_message(payload)})
-    |> finish_turn()
-  end
+  # Nothing to end: a backend process exiting between turns, say.
+  defp apply_out(state, {:ended, reason, payload}) do
+    Logger.info(
+      "Loom.Agent.Session #{state.id}: turn end (#{reason}) with no turn running: " <>
+        inspect(payload, limit: 5)
+    )
 
-  # The session reports a stop itself, for now.
-  defp apply_out(state, {:ended, :interrupted, _payload}), do: state
-
-  defp apply_out(state, {:undelivered, _ref, message}) do
-    Logger.warning("Loom.Agent.Session #{state.id}: steer refused: #{message}")
     state
   end
+
+  defp apply_out(state, {:undelivered, seq, message}) do
+    emit(state, :undelivered, %{seq: seq, message: message})
+  end
+
+  # Only the session says what its status is.
+  defp apply_out(state, {:event, :status, _payload}), do: state
 
   defp apply_out(state, {:event, kind, payload}), do: emit(state, kind, payload)
 
-  defp failure_message(%{reason: reason}) when is_binary(reason), do: reason
-  defp failure_message(payload), do: inspect(payload)
+  # The only way back to `:idle`, however the turn ended: `:completed`,
+  # `:failed` or `:interrupted` by the backend, `:restarted` by a restore.
+  defp end_turn(state, reason, payload) do
+    done =
+      payload
+      |> Map.take([:stop_reason, :context_tokens, :context_window])
+      |> Map.put(:reason, reason)
 
-  # A finished turn drains the queue. This is the only place a turn starts on
-  # its own, and the reason `:interrupted` has to be a distinct status: it must
-  # not reach here.
-  defp finish_turn(state) do
-    state = %{state | turns: state.turns + 1}
+    state =
+      state
+      |> record_usage(payload)
+      # Whatever the turn wrote is the user's, finished or not.
+      |> collect_outputs()
+      |> report_failure(reason, payload)
+      |> emit(:turn_done, done)
 
-    if state.queue == [] do
-      state |> set_status(:idle) |> announce_turn_end() |> schedule_release()
-    else
-      drain(state)
-    end
+    state = set_status(%{state | turns: state.turns + 1}, :idle)
+    # A stop is the user's own doing, and a restart's is said on the page.
+    state = if reason in [:completed, :failed], do: announce_turn_end(state), else: state
+    schedule_release(state)
   end
 
-  # Hand a message to the turn that is running. On failure it goes into the
-  # queue instead — Codex refuses to steer a turn that ended under us, and a
-  # message delivered late is better than one dropped.
-  defp steer(state, text) do
-    # The `:user` event just emitted names the message, should the engine
-    # refuse it later.
-    case Backend.impl(state.backend).steer(state.handle, text, state.seq) do
-      {:ok, handle} ->
-        {:reply, {:ok, :steered}, cancel_release(%{state | handle: handle})}
+  defp report_failure(state, :failed, %{reason: reason}) when is_binary(reason),
+    do: emit(state, :error, %{message: reason})
 
-      {:error, _reason} ->
-        state = Map.update!(state, :queue, &(&1 ++ [text]))
-        {:reply, {:ok, :queued}, persist_and_broadcast_queue(state)}
-    end
-  end
+  defp report_failure(state, :failed, payload),
+    do: emit(state, :error, %{message: inspect(payload)})
 
-  defp drain(%{queue: []} = state), do: set_status(state, :idle)
-
-  defp drain(state) do
-    # The whole queue becomes one message. See the moduledoc.
-    queue = state.queue
-    text = Enum.join(queue, "\n\n")
-
-    state = cancel_release(state)
-
-    case Backend.impl(state.backend).run_turn(state.handle, text) do
-      {:ok, handle} ->
-        # `:starting` rather than `:running`: Claude Code takes seconds to boot
-        # before it says anything, and a UI with no state for that gap looks
-        # hung. The backend's own status event moves us to `:running`.
-        set_status(%{state | handle: handle, queue: []}, :starting)
-
-      {:error, reason} ->
-        # The queue is cleared only on success. Dropping the user's message
-        # because the backend hiccuped loses work they cannot get back, and
-        # leaving it queued means the next submit carries it along.
-        state
-        |> emit(:error, %{message: "could not start the turn: #{inspect(reason)}"})
-        |> persist_and_broadcast_queue()
-        |> set_status(:idle)
-    end
-  end
-
-  defp interrupted(state, message) do
-    state
-    |> emit(:status, %{status: :interrupted, queued: length(state.queue), message: message})
-    |> set_status(:interrupted)
-    |> schedule_release()
-  end
+  defp report_failure(state, _reason, _payload), do: state
 
   # For notifications (`Loom.Push`). The reply is the turn's last text, found by
   # reading back to the message that started it; an error after it wins, since
@@ -913,7 +853,7 @@ defmodule Loom.Agent.Session do
     state = %{state | seq: seq, transcript: transcript, truncated_before: truncated_before}
 
     cond do
-      kind not in @activity ->
+      not activity?(event) ->
         state
 
       # A message moves the session to the top of the list at once. Turn ends
@@ -929,8 +869,11 @@ defmodule Loom.Agent.Session do
   end
 
   defp last_active(transcript) do
-    Enum.find_value(transcript, fn event -> event.kind in @activity && event.at end)
+    Enum.find_value(transcript, fn event -> activity?(event) && event.at end)
   end
+
+  defp activity?(%{kind: :turn_done, payload: %{reason: :restarted}}), do: false
+  defp activity?(%{kind: kind}), do: kind in @activity
 
   defp retain(transcript, truncated_before) do
     if length(transcript) > @transcript_limit do
@@ -955,7 +898,7 @@ defmodule Loom.Agent.Session do
       previous = state.status
 
       state =
-        emit(%{state | status: status}, :status, %{status: status, queued: length(state.queue)})
+        emit(%{state | status: status}, :status, %{status: status})
         |> mark_ended(previous)
 
       persist_meta(state)
@@ -963,24 +906,15 @@ defmodule Loom.Agent.Session do
     end
   end
 
-  # A turn's end, or one cut short (stopped, or by a restart), is what there
-  # is to read. Its status event is the seq that marks it.
+  # A turn's end, however it ended, is what there is to read. Its status event
+  # is the seq that marks it.
   defp mark_ended(state, previous) do
-    if state.status == :interrupted or
-         (state.status == :idle and previous in [:starting, :running]),
-       do: %{state | ended_seq: state.seq},
-       else: state
+    if state.status == :idle and previous in @busy,
+      do: %{state | ended_seq: state.seq},
+      else: state
   end
 
   defp unread?(state), do: state.ended_seq > state.seen_seq
-
-  # Queue changes are not status changes, but clients still have to see them —
-  # a queued bubble has to stop looking pending once it goes out.
-  defp persist_and_broadcast_queue(state) do
-    state = emit(state, :queue, %{queued: length(state.queue), messages: state.queue})
-    persist_meta(state)
-    state
-  end
 
   # Every header write is also a sidebar update: the header is exactly what
   # the session list shows, so the two change together. See `announce/1`.
@@ -1009,7 +943,6 @@ defmodule Loom.Agent.Session do
       created_at: state.created_at,
       status: state.status,
       seq: state.seq,
-      queue: state.queue,
       usage: state.usage,
       context_tokens: state.context_tokens,
       context_window: state.context_window,
@@ -1061,8 +994,6 @@ defmodule Loom.Agent.Session do
       created_at: state.created_at,
       last_active_at: state.last_active_at,
       status: state.status,
-      queued: length(state.queue),
-      queue: state.queue,
       usage: state.usage,
       context_tokens: state.context_tokens,
       context_window: state.context_window,

@@ -12,8 +12,8 @@ defmodule Loom.Push do
     per device that turned notifications on. Either kind is known by its
     `endpoint`, the URL its notifications are posted to.
   - **What is sent.** A session broadcasts `{:turn_ended, id, summary}` on
-    `Loom.Agent.turns_topic/0` when a turn ends with nothing queued after it
-    (not on an interrupt: whoever stopped it knows). Every subscription gets
+    `Loom.Agent.turns_topic/0` when a turn completes or fails (not on a stop:
+    whoever stopped it knows). Every subscription gets
     the session's title and the start of the last reply, or the error.
   - **Not to a device that is looking.** A device showing a session says so on
     the lobby channel (`watching/3`), and gets nothing for that session while

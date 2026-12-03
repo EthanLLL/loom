@@ -5,8 +5,9 @@ defmodule Loom.Agent.RestoreTest do
   The old loop could pick a turn back up because it owned the loop. A backend
   turn is a child process of this node, so it dies with the node and cannot be
   rejoined — and re-sending is worse than it looks, because the user's message
-  is already in the backend's own history. So a session found mid-turn comes back
-  `:interrupted`, says so, and keeps its queue.
+  is already in the backend's own history. So a session found mid-turn ends
+  that turn as `:restarted`, says so, and comes back `:idle`; a clean stop and a
+  crash take the same path.
   """
   # Not async: the stub has a fixed name and the backend map is global config.
   use ExUnit.Case, async: false
@@ -52,15 +53,18 @@ defmodule Loom.Agent.RestoreTest do
     end
   end
 
-  # Kill without letting terminate/2 run, so the header keeps whatever status it
-  # had — a clean stop would record something settled, and then there would be
-  # nothing to recover from.
+  # Kill without letting terminate/2 run: the supervisor restarts the session.
   defp crash(id) do
     pid = current_pid(id)
     ref = Process.monitor(pid)
     Process.exit(pid, :kill)
     assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 1_000
     assert_eventually(fn -> current_pid(id) not in [nil, pid] end)
+  end
+
+  defp backend_sends_started(id) do
+    send(current_pid(id), {:stub, [{:started, %{}}]})
+    assert_eventually(fn -> Agent.info(id).status == :running end)
   end
 
   defp stop_and_wait(id) do
@@ -93,28 +97,15 @@ defmodule Loom.Agent.RestoreTest do
       assert {:ok, %{status: "starting"}} = Store.read_meta(id)
     end
 
-    test "a clean stop settles the status so it is not reported as interrupted" do
+    test "a clean stop keeps the status, as a crash does" do
+      # The turn is cut short either way, and both are ended on restore.
       id = new_session()
       Agent.submit(id, "go")
       BackendStub.await_turn()
 
       stop_and_wait(id)
 
-      assert {:ok, %{status: "idle"}} = Store.read_meta(id)
-    end
-
-    test "an interrupted session stays interrupted across a clean stop" do
-      # Its queue is parked and the user has not continued yet; coming back
-      # `:idle` would lose that distinction and auto-drain on the next event.
-      id = new_session()
-      Agent.submit(id, "go")
-      BackendStub.await_turn()
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "parked")
-      Agent.interrupt(id)
-
-      stop_and_wait(id)
-      assert {:ok, %{status: "interrupted"}} = Store.read_meta(id)
+      assert {:ok, %{status: "starting"}} = Store.read_meta(id)
     end
 
     test "the backend handle is persisted so a restart reattaches, not restarts" do
@@ -145,41 +136,39 @@ defmodule Loom.Agent.RestoreTest do
       assert info.backend == :claude_code
     end
 
-    test "a parked queue survives and is not drained on the way back" do
+    test "an old header's parked queue and stopped status are let go" do
+      # From before the queue and `:interrupted` were removed: the parked
+      # messages never reached the backend, and nothing sends them now.
       id = new_session()
-      Agent.submit(id, "go")
-      BackendStub.await_turn()
-      # A message only parks when steering refused it; mid-turn messages are
-      # otherwise handed straight to the running turn.
-      BackendStub.fail_next_steer()
-      Agent.submit(id, "parked")
-      Agent.interrupt(id)
       stop_and_wait(id)
+      {:ok, meta} = Store.read_meta(id)
+      Store.write_meta(id, Map.merge(meta, %{status: "interrupted", queue: ["parked"]}))
 
       {:ok, _pid} = Agent.restore_session(id)
 
-      assert Agent.info(id).queue == ["parked"]
-      assert Agent.info(id).status == :interrupted
-      # The whole reason `:interrupted` is a distinct status.
+      assert Agent.info(id).status == :idle
+      refute Map.has_key?(Agent.info(id), :queue)
+      assert Store.read_events(id, 100) == []
       BackendStub.refute_turn()
+      Agent.rename(id, "written again")
+      refute Map.has_key?(elem(Store.read_meta(id), 1), :queue)
     end
 
-    test "a session that was mid-turn comes back interrupted, not resumed" do
+    test "a session that was mid-turn comes back idle, that turn ended, not resumed" do
       id = new_session()
+      Phoenix.PubSub.subscribe(Loom.PubSub, Agent.turns_topic())
       Agent.submit(id, "a long job")
       BackendStub.await_turn()
+      backend_sends_started(id)
 
       stop_and_wait(id)
-      # Fake a hard stop: the clean shutdown above settled the status, so put it
-      # back the way a crash would have left it.
-      {:ok, meta} = Store.read_meta(id)
-      Store.write_meta(id, %{meta | status: "running"})
-
       {:ok, _pid} = Agent.restore_session(id)
 
-      assert Agent.info(id).status == :interrupted
+      assert %{status: :idle, turns: 1, unread: true} = Agent.info(id)
       # Re-sending would duplicate a message the backend already recorded.
       BackendStub.refute_turn()
+      # Not a turn that finished: nobody is told it did.
+      refute_receive {:turn_ended, ^id, _}, 100
     end
 
     test "and says why, so a watching client is not left with a silent gap" do
@@ -187,15 +176,13 @@ defmodule Loom.Agent.RestoreTest do
       Agent.submit(id, "a long job")
       BackendStub.await_turn()
       stop_and_wait(id)
-      {:ok, meta} = Store.read_meta(id)
-      Store.write_meta(id, %{meta | status: "running"})
 
       {:ok, _pid} = Agent.restore_session(id)
 
-      assert Enum.any?(Store.read_events(id, 100), fn event ->
-               event.kind == :status and is_binary(event.payload[:message]) and
-                 event.payload[:message] =~ "restart"
-             end)
+      assert [%{kind: :status} = status, %{kind: :turn_done, payload: %{reason: :restarted}}] =
+               id |> Store.read_events(100) |> Enum.take(2)
+
+      assert status.payload == %{status: :idle}
     end
 
     test "seq resumes past the events on disk when the header lags them" do
@@ -314,14 +301,15 @@ defmodule Loom.Agent.RestoreTest do
       assert Enum.any?(snapshot.events, &(&1.payload[:text] == "first message"))
     end
 
-    test "a crash mid-turn is reported as an interruption with no outside help" do
+    test "a crash mid-turn ends that turn with no outside help" do
       id = new_session()
       Agent.submit(id, "do the thing")
       BackendStub.await_turn()
 
       crash(id)
 
-      assert_eventually(fn -> Agent.info(id).status == :interrupted end)
+      assert_eventually(fn -> Agent.info(id).status == :idle end)
+      assert Enum.any?(Store.read_events(id, 100), &(&1.payload[:reason] == :restarted))
       BackendStub.refute_turn()
     end
   end

@@ -7,8 +7,8 @@ defmodule Loom.Agent.Bootstrap do
   Claude Code, `thread/resume` for Codex — so a session is usable the moment the
   node is up, without waiting for a client.
 
-  A session that was mid-turn comes back `:interrupted` rather than resuming:
-  the turn belonged to a child process that died with the node. See
+  A session that was mid-turn comes back `:idle`, the turn ended rather than
+  resumed: it belonged to a child process that died with the node. See
   `Loom.Agent.Session`.
 
   Restoring every session eagerly costs little: the transcript is capped and no

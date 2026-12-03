@@ -68,20 +68,12 @@ defmodule LoomWeb.AgentChannel do
     {:reply, {:error, %{reason: "submit requires a `text` string"}}, socket}
   end
 
+  # A request: the turn's end reaches the client as events once the backend
+  # reports it.
   def handle_in("interrupt", _params, socket) do
-    # Queued messages survive an interrupt on purpose: stopping the agent must
-    # not immediately start something else. The user continues by typing, which
-    # sends the parked messages along with the new one.
     case Agent.interrupt(socket.assigns.session_id) do
       :ok -> {:reply, :ok, socket}
       {:error, reason} -> {:reply, {:error, %{reason: inspect(reason)}}, socket}
-    end
-  end
-
-  def handle_in("drop_queued", %{"index" => index}, socket) when is_integer(index) do
-    case Agent.drop_queued(socket.assigns.session_id, index) do
-      :ok -> {:reply, :ok, socket}
-      {:error, reason} -> {:reply, {:error, %{reason: to_string(reason)}}, socket}
     end
   end
 
