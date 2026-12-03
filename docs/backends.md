@@ -27,9 +27,9 @@ One behaviour, per turn rather than per process:
 |---|---|
 | `start/2`, `resume/2` | open a new conversation, or reattach to the one named in the header |
 | `run_turn/2` | start a turn; only called when none is running |
-| `steer/2` | inject into the running turn; an error sends the message to the session's queue |
-| `interrupt/1` | stop the running turn; the session emits the abort itself |
-| `decode/2` | turn a backend message into `{:event, kind, payload}` / `{:delta, map}`, or `:ignore` |
+| `steer/3` | inject into the running turn; an error marks the message undelivered. The third argument is the session's ref for a refusal that comes later |
+| `interrupt/1` | ask the engine to stop the running turn; it must end in `{:ended, :interrupted, _}` |
+| `decode/2` | turn a backend message into `{:started, _}`, `{:ended, reason, _}`, `{:undelivered, ref, message}`, `{:event, kind, payload}` / `{:delta, map}`, or `:ignore` |
 | `persist/1` | what goes into the session header |
 | `models/0`, `set_model/2` | the composer's model menu |
 | `release/1` | let go of a warm process (idle timer, `/reload`) |
@@ -38,6 +38,13 @@ One behaviour, per turn rather than per process:
 `decode/2` returns a new handle because identity is learned from output (CC's
 `session_id`, Codex's `turn.id`, Kiro's handshake phase). Events carry no seq;
 the session numbers them and is the only writer of `events.jsonl`.
+
+An adapter passes requests through and translates what its engine says: a turn
+starts and ends only on the engine's explicit signal (the start and end columns
+of §6), `reason` being `:completed`, `:failed` or `:interrupted`. No guards, no
+swallowed replies, no timers, no kills; the session decides what a signal means
+for its status ([architecture.md §2.1](architecture.md)). Kiro's 60 s
+compaction-failure timer (§6.3) is the one timer left.
 
 Header fields per backend:
 
@@ -244,10 +251,11 @@ Measured on 1.5.21:
   is echoed as `config_option_update`.
 - **Steering.** A second `session/prompt` during a turn: the first replies
   `end_turn` at once without usage, the model follows the new message in the
-  same stream, and the second prompt's reply ends the turn. So `steer/2` is a
-  prompt, and the turn waits on the newest one.
+  same stream, and the second prompt's reply ends the turn. So `steer/3` is a
+  prompt, and the turn waits on the newest one; the first one's `end_turn` is
+  not an end.
 - **Cancel.** `session/cancel` → the prompt replies `stopReason:
-  "cancelled"`.
+  "cancelled"` within a few ms; nothing arrives after it.
 - **Permissions.** Without the flag, a shell command asks
   `session/request_permission` (options `allow` allow_once / `deny`
   reject_once). With it, nothing asks; a request that comes anyway is
@@ -347,7 +355,7 @@ another model; Kiro's own `model_fallback` info update is logged.
 
 | stdout | Loom |
 |---|---|
-| `system/init` | `:status running`; `session_id` taken as authoritative; `started?` set |
+| `system/init` (every turn, ours or one CC starts itself) | `{:started, _}`; `session_id` taken as authoritative; `started?` set |
 | `stream_event message_start` | records the API call's message id (block ids are `<message id>.<index>`) and its context size (§6.4) |
 | `stream_event content_block_start` (tool_use) | `:tool_use_start` delta |
 | `stream_event content_block_start` (other) | `:block_start` delta |
@@ -361,10 +369,10 @@ another model; Kiro's own `model_fallback` info update is logged.
 | `system/compact_boundary` | `:compacted {trigger, pre_tokens, post_tokens}`; `post_tokens` becomes the context size |
 | `system/api_retry` | `:api_retry {attempt, max_retries, delay_ms, status, error}` |
 | other `system/*`, `control_response` | nothing |
-| `result` after our interrupt | nothing |
-| `result` `subtype: "success"`, not `is_error` | `:turn_done`, window from `modelUsage` |
-| `result` with `is_error: true`, or any other subtype | `:turn_failed`, reason `result` text, else the subtype |
-| process exits on its own | `:turn_failed` "claude exited with status N before finishing the turn" (also between turns) |
+| `result` with `terminal_reason` `aborted_*` (`aborted_tools`, `aborted_streaming`) | `{:ended, :interrupted, _}`, whoever asked |
+| `result` `subtype: "success"`, not `is_error` | `{:ended, :completed, _}`, window from `modelUsage` |
+| `result` with `is_error: true`, or any other subtype | `{:ended, :failed, _}`, reason `result` text, else the subtype |
+| process exits on its own | `{:ended, :failed, _}` "claude exited with status N before finishing the turn" (also between turns, when the session only logs it) |
 
 CC splits one API call's blocks across several `assistant` messages, so an
 event's block id is matched to the deltas by order (tool_use by id), not by
@@ -375,7 +383,8 @@ block ids are qualified by the call's message id, not by the turn.
 
 | Notification | Loom |
 |---|---|
-| `turn/started` | `:status running`; records `turn.id` |
+| any notification whose `turnId` (or `turn.id`) is not the current turn's | nothing: a stopped turn's command reports 16–18 s later under its old id (measured) |
+| `turn/started` | `{:started, _}`; records `turn.id`, and sends a stop held since before it (below) |
 | `item/started` agentMessage / reasoning | `:block_start` delta (block id = item id) |
 | `item/agentMessage/delta` | `:text` delta |
 | `item/reasoning/textDelta`, `item/reasoning/summaryTextDelta` | `:thinking` delta |
@@ -387,15 +396,15 @@ block ids are qualified by the call's message id, not by the turn.
 | `item/completed` contextCompaction | `:compacted` |
 | `item/*` userMessage | nothing (our own text) |
 | `thread/tokenUsage/updated` | context size (§6.4) |
-| `turn/completed` `interrupted` | nothing |
-| `turn/completed` `failed` | `:turn_failed`, reason `turn.error.message` |
-| `turn/completed` otherwise | `:turn_done` |
+| `turn/completed` `interrupted` | `{:ended, :interrupted, _}` |
+| `turn/completed` `failed` | `{:ended, :failed, _}`, reason `turn.error.message` |
+| `turn/completed` otherwise | `{:ended, :completed, _}` |
 | `error` with `willRetry: true` | `:api_retry` (attempt/max parsed from "Reconnecting... 1/5", status from `codexErrorInfo.*.httpStatusCode`) |
 | `error` with a `turnId` | nothing: `turn/completed` reports it |
-| `error` without a `turnId` | `:turn_failed` |
+| `error` without a `turnId` | `{:ended, :failed, _}` |
 | `warning`, `guardianWarning` | logged only |
 | everything else | nothing |
-| `{:codex_down, id}` (app-server died) | `:turn_failed` "the codex app-server restarted mid-turn"; handle marked stale |
+| `{:codex_down, id}` (app-server died) | `{:ended, :failed, _}` "the codex app-server restarted mid-turn"; handle marked stale |
 | `{:codex_reloaded, id}` | nothing; handle marked stale |
 
 A tool item fails (`:error`) if `status` is `failed` or `error`, or
@@ -407,29 +416,35 @@ Tool names: `shell`, `apply_patch`, `web_search`, else the item's `tool`.
 
 | ACP | Loom |
 |---|---|
-| `session/new` / `session/load` reply | phase `:ready`; if a prompt waits, sends it and `:status running` |
-| first live `session/update` of a prompt | `:status running` (a warm process has no handshake to say so) |
+| `session/new` / `session/load` reply | phase `:ready`; if a prompt waits, sends it |
+| `session_info_update` `turn_start`, a prompt in flight | `{:started, _}`, once per prompt (each prompt gets exactly one, measured) |
 | `agent_message_chunk` / `agent_thought_chunk` | `:block_start`, `:text` / `:thinking` deltas; on close `:block_end` + `:assistant_text` / `:thinking` |
 | `tool_call` (new id) | closes the open block; `:tool_use_start` delta + `:tool_use` |
 | `tool_call` (known id), `tool_call_update` in progress with content | `:tool_output` delta (v2 streams; v3 sends only the final result) |
 | `tool_call_update` `completed` / `failed` | `:tool_result` (`content` text, else `rawOutput`) |
 | `session_info_update` `context_usage` | context size (§6.4) |
 | `session_info_update` `turn_completion` | real window and context size (§6.4) |
-| `session_info_update` `steering_injected` | steer marked delivered |
 | `session_info_update` `summarization_completed` (status nil / success) | `:compacted` |
 | `session_info_update` `summarization_failed` | reason kept; 60 s with no prompt reply fails the turn |
 | `session_info_update` `model_fallback` | logged |
 | other updates (plans, modes, commands, our echo) | nothing |
-| prompt reply, steers still pending | the steers' text becomes the next prompt; the turn goes on |
-| prompt reply `stopReason: "cancelled"` | nothing |
-| prompt reply `stopReason: "refusal"` | `:turn_failed` "the model refused to continue" |
-| prompt reply `{success: false}` (compaction) | `:turn_failed` "kiro could not compact the conversation[: reason]" |
-| prompt reply otherwise | `:turn_done`, `stop_reason` = `stopReason` |
-| prompt error | `:turn_failed`, message (+ `data.message`, + `data.errorType`) |
-| `initialize` or `session/new` error | process killed, `:turn_failed` "kiro <step> failed: …" |
+| prompt reply `stopReason: "cancelled"` | `{:ended, :interrupted, _}` |
+| prompt reply `stopReason: "refusal"` | `{:ended, :failed, _}` "the model refused to continue" |
+| prompt reply `{success: false}` (compaction) | `{:ended, :failed, _}` "kiro could not compact the conversation[: reason]" |
+| prompt reply otherwise | `{:ended, :completed, _}`, `stop_reason` = `stopReason` |
+| prompt error | `{:ended, :failed, _}`, message (+ `data.message`, + `data.errorType`) |
+| the reply to an older prompt | nothing |
+| `_session/steer` error | `{:undelivered, ref, message}` |
+| `initialize` or `session/new` error | process killed, `{:ended, :failed, _}` "kiro <step> failed: …" |
 | `session/load` error, or reply without `modes` | `session/new` instead |
-| exit during a prompt or handshake | `:turn_failed` "kiro-cli exited with status N before finishing the turn" |
+| exit during a prompt or handshake | `{:ended, :failed, _}` "kiro-cli exited with status N before finishing the turn" |
 | exit between turns | logged only |
+
+A prompt reply is only ever an end, never a start: a turn whose `turn_start`
+never came goes from `:starting` straight to `:idle`. Antigravity has no
+`turn_start`, so its start is the first live `session/update` while a prompt is
+in flight; its mapping is otherwise Kiro's, minus the compaction timer, and the
+reply to a prompt a steer replaced (`end_turn`, at once) is nothing.
 
 ACP text has no block id. A change of kind or of `_meta.kiro.replayId`, a tool
 call, or the prompt's reply closes a block; Loom mints random block ids
@@ -491,8 +506,8 @@ forever with no error.
 
 ### 8.1 Steering
 
-A message typed mid-turn is handed to `steer/2`, not queued. If steering
-fails, it joins the session's queue and goes out with the next turn.
+A message typed mid-turn is handed to `steer/3`. If steering fails, the
+message is marked undelivered; nothing sends it again.
 
 - **CC:** the same stdin line as a new message. Injected at the next
   tool-result boundary inside the same turn, one `result` (measured: sent 16 s
@@ -501,26 +516,43 @@ fails, it joins the session's queue and goes out with the next turn.
   turn. Refused only when there is no process.
 - **Codex:** `turn/steer {expectedTurnId}` injects immediately (measured
   0.0 s), and fails rather than misdelivering if the turn has ended. A
-  message that is exactly `/compact` is refused, so it waits in the queue.
+  message that is exactly `/compact` is refused: a compaction cannot join a
+  turn.
 - **Kiro:** a second `session/prompt` cancels the running one, so steering is
   `_session/steer {sessionId, message, messageId}`. It replies `{queued: true,
   messageId: "steer-<ours>"}` and is injected at the next boundary
   (`steering_injected`), even into a pure text answer; Kiro's reply then
   carries a `[STEERING steer-…: …]` line of its own. Not in the 44
-  advertised `extensionMethods`, but works (measured on 3.3.0). A steer still
-  pending when the prompt replies is sent as the next prompt; a refused steer
-  is logged and lost.
+  advertised `extensionMethods`, but works (measured on 3.3.0). A steer that
+  arrives as the turn ends is kept by the engine and injected into the next
+  prompt (measured), so Loom sends nothing again; sending it as a prompt as
+  well doubled it. A refusal comes as the request's error reply, after
+  `steer/3` returned, and becomes `{:undelivered, ref, message}`.
+- **Antigravity:** a second `session/prompt` (§3.5). Its error reply is the
+  turn's failure, not an undelivered message.
 
 ### 8.2 Interrupt
 
+Every adapter ends a stopped turn with `{:ended, :interrupted, _}`; the
+session's status changes only then.
+
 - **CC:** `control_request {subtype: "interrupt"}`. The process survives (the
-  ack is `{"still_queued": []}`). The turn ends with
-  `result/error_during_execution`, `terminal_reason: "aborted_streaming"`,
-  which `interrupted?` swallows. Killing works too but loses the warm process.
+  ack is `{"still_queued": []}`, even with a steered message still waiting).
+  The turn ends with `result/error_during_execution`, `terminal_reason:
+  "aborted_tools"` or `"aborted_streaming"`, read as interrupted. Cold start
+  included (measured 1.37 s). A steered message not yet absorbed survives the
+  stop: CC starts a turn of its own for it 5–6 ms later, shown as a second
+  turn. Killing works too but loses the warm process.
 - **Codex:** `turn/interrupt`, ending in `turn/completed {status:
-  "interrupted"}`.
-- **Kiro:** the `session/cancel` notification; the prompt replies
-  `stopReason: "cancelled"`. No reply within 10 s kills the process.
+  "interrupted"}`. Before `turn/started` has named the turn (a compaction)
+  the stop is held and sent the moment it does.
+- **Kiro, Antigravity:** the `session/cancel` notification; the prompt
+  replies `stopReason: "cancelled"`. Stopped while the process is still
+  booting, the waiting prompt is dropped and the adapter reports the end
+  itself.
+
+No adapter times a stop out or kills for one: an engine that never answers
+leaves the turn running.
 
 Interrupted text is not in the backend's history, which is why
 `events.jsonl` is only the display truth.
@@ -560,9 +592,10 @@ Interrupted text is not in the backend's history, which is why
 - **Kiro:** `session/load` on the first turn after spawn. A session restored
   before its first turn has no `kiro_session_id` and just opens one.
 
-A session found mid-turn on disk after a restart comes back `:interrupted`, not
-resumed: the turn died with the node, and resending would put the user's
-message into the backend's history twice.
+A session found mid-turn on disk after a restart, clean or not, ends that turn
+(`:turn_done`, reason `restarted`) and comes back `:idle`, not resumed: the
+turn died with the node, and resending would put the user's message into the
+backend's history twice.
 
 ### 9.2 A conversation that never ran
 

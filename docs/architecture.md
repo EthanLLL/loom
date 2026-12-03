@@ -32,39 +32,52 @@ browser closed.
 ### 2.1 States
 
 ```
-:idle ─submit→ :starting ─backend up→ :running ─turn ends→ :idle
-                                         │ interrupt
-                                         ↓
-                                   :interrupted ─submit→ :starting
+:idle ─submit, run_turn ok→ :starting ─backend: started→ :running
+  ↑                             │                            │
+  └──────────── backend: ended (completed | failed | interrupted)
 ```
 
-`:starting` covers the backend's cold start. `:interrupted` only suppresses
-"idle with a queue → dequeue": after a stop nothing moves until the user types,
-and the parked messages go out with the new one.
+Status follows only the backend's explicit signals; the one exception is a
+submit handed over, which moves `:idle` to `:starting` (the backend's cold
+start). `{:started, _}` is taken in `:idle` too: Claude Code runs a turn of its
+own for a steer that outlived a stop, and it is shown as it happens. An end with
+no turn running is only logged. Each end is one `:turn_done` with its
+`reason`; `completed` and `failed` are announced (§2.6), all four count as
+unread.
 
-### 2.2 Submit
+### 2.2 Submit and stop
 
 | State | Action | Returns |
 |---|---|---|
 | `:idle` | start a turn | `:started` |
+| `:idle`, `run_turn` refused | `:error`, then `:undelivered` | `:undelivered` |
 | `:starting` / `:running` | steer into the current turn | `:steered` |
-| steer rejected | queue | `:queued` |
-| `:interrupted` | queue + new message, start a turn | `:started` |
+| `:starting` / `:running`, steer refused | `:undelivered` | `:undelivered` |
 
 All four backends take a message mid-turn: Claude Code at the next
 tool-result boundary, Codex by `turn/steer`, Kiro by `_session/steer`,
 Antigravity by a second `session/prompt` that takes the turn over; a message
 typed while Kiro or Antigravity is still booting is merged into the prompt it
-has not yet sent. The queue holds only messages typed while interrupted and
-rejected steers (Codex's `expectedTurnId` mismatch, or no Kiro turn to
-steer); it is persisted.
+has not yet sent. A refused message is marked by an `:undelivered` event naming
+its `:user` seq and is not queued, retried or merged: there is no queue. Kiro
+refuses a steer only later, as `{:undelivered, ref, message}` from `decode/2`,
+`ref` being the seq the session passed to `steer/3`.
+
+Stopping is a request. `interrupt` is passed to the backend in `:starting` or
+`:running` (a no-op in `:idle`) and changes nothing; every adapter guarantees
+that a stop ends in `{:ended, :interrupted, _}`, which is what moves the
+session to `:idle`. No adapter has a timeout or kills on a stop, so an engine
+that never answers one leaves the session `:running` (and `/reload` waiting for
+its turn end) until the session is deleted or Loom restarts.
 
 ### 2.3 Crash recovery
 
 A restarted session finds `meta.json` and reattaches; disk wins over the spec.
-A crash mid-turn counts as an interrupt: resending would show the model the
-message twice. The session comes back `:interrupted`, queue kept, with a status
-event saying why.
+A session that was `:starting` or `:running`, after a crash or a clean stop
+alike, ends that turn as it comes back, with a `:turn_done` of reason
+`restarted`: the turn died with the node and resending would show the model the
+message twice. It counts as unread, is not announced, and is not activity for
+`last_active_at`.
 
 ### 2.4 Idle release, `/reload` and `/cron`
 
@@ -88,8 +101,7 @@ Codex turn is running and reattaches threads silently
 
 `Loom.Cron` submits a fixed prompt to an existing session at every match of a
 five-field cron expression, in UTC. It is an ordinary turn (`origin: "cron"`),
-so its reply and outputs land in the session; a busy session steers or queues
-it.
+so its reply and outputs land in the session; a busy session steers it in.
 
 - `~/.loom/cron.json` is the truth, read at boot, rewritten on change;
   `next_at` is never stored. Minutes missed while down are skipped.
@@ -99,9 +111,9 @@ it.
 
 ### 2.6 Notifications
 
-`Loom.Push` sends Web Push to every subscribed device when a turn ends with
-nothing queued: the title and the start of the reply or error. An interrupt
-sends nothing; tapping opens the session.
+`Loom.Push` sends Web Push to every subscribed device when a turn completes or
+fails: the title and the start of the reply or error. A stop, or a turn a
+restart cut short, sends nothing; tapping opens the session.
 
 - **No account.** The VAPID pair is made on first boot and kept in
   `~/.loom/push.json` with the subscriptions; encryption and signing are
@@ -183,8 +195,7 @@ applied.
 - **Loom owns `seq`.** The session is the only writer of `events.jsonl`;
   backend ids go in `backend_ref`, for dedup on reattach.
 - **Multiple devices.** A client joins `agent:<id>` with the last `seq` it saw
-  and gets the gap. PubSub fans out; the channel holds no state. The queue is
-  sent whole as `:queue`.
+  and gets the gap. PubSub fans out; the channel holds no state.
 - **Session list** is pushed on the `agents` lobby channel, ordered by
   `last_active_at` (last user message, reply or turn end, derived from the
   transcript on restore). Devices, apps, the directory order and search ride
