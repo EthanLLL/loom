@@ -59,11 +59,15 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   the conversation perfectly resumable — but it would throw away the warm
   process and make the next turn cold again.
 
-  The cost is that the aborted turn reports itself as
-  `result/error_during_execution` with `terminal_reason: "aborted_streaming"`,
-  which is not an error at all. `interrupted?` is what lets `decode/2` recognise
-  the one we asked for and stay quiet, so the session's own abort event is not
-  double-reported as a failure.
+  The aborted turn reports itself as `result/error_during_execution`, which is
+  not an error at all; its `terminal_reason` says what happened —
+  `aborted_tools` when a tool was running, `aborted_streaming` when the model
+  was (both measured). So any `aborted_*` result is the turn ending
+  `:interrupted`, whoever asked.
+
+  A message steered in and not yet absorbed survives the stop: Claude Code
+  starts a turn of its own for it 5 ms later (measured), with its own
+  `system/init` and `result`. That is reported as it happens, a second turn.
 
   Teardown still has to kill, and killing means the whole tree: `claude` is three
   processes deep and killing the outermost **leaves the other two alive**
@@ -180,9 +184,6 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       pending_blocks: [],
       buffer: "",
       tools: %{},
-      # Set by interrupt/1 so the `result` that follows is recognised as the one
-      # we asked for rather than reported as a failure.
-      interrupted?: false,
       next_control_id: 1,
       # Taken from the *last* API call of the turn, which is the only honest
       # measure of how big the conversation now is. See `context/2`.
@@ -197,7 +198,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       handle = handle |> apply_model() |> write(message_line(text))
       # Block ids need no per-turn reset: they are qualified by the API call's
       # message id, which is unique across turns. See `block_id/2`.
-      {:ok, %{handle | tools: %{}, interrupted?: false}}
+      {:ok, %{handle | tools: %{}}}
     end
   end
 
@@ -358,7 +359,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       })
     )
 
-    {:ok, %{handle | interrupted?: true, next_control_id: handle.next_control_id + 1}}
+    {:ok, %{handle | next_control_id: handle.next_control_id + 1}}
   end
 
   @impl Backend
@@ -423,9 +424,9 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   # explain it — and a session left sitting in `:running` with no reason is the
   # failure mode that makes a background agent look hung.
   #
-  # It fires between turns too (a crash while idle). The session then records a
-  # failure for a turn that was not running, which is noisy but honest; the
-  # next `run_turn/2` respawns via `ensure_process/1` either way.
+  # It fires between turns too (a crash while idle). The session has no turn to
+  # end then and only logs it; the next `run_turn/2` respawns via
+  # `ensure_process/1` either way.
   #
   # One exit is not a failure: `--resume` of a conversation Claude Code does not
   # have ("No conversation found"), before `system/init`. The record said it had
@@ -569,9 +570,9 @@ defmodule Loom.Agent.Backend.ClaudeCode do
 
   defp translate(handle, %{"type" => "system"}), do: {handle, []}
 
-  # The ack for our own interrupt. `still_queued` would list messages that
-  # survived it, which cannot happen here — the session never writes a second
-  # message while it is stopping one.
+  # The ack for our own interrupt or model switch. Not the stop itself, which
+  # is the `result` that follows. `still_queued` says `[]` even with a steered
+  # message still waiting (measured), so it is not read either.
   defp translate(handle, %{"type" => "control_response"}), do: {handle, []}
 
   # Each API call announces its own prompt size here. An agentic turn makes
@@ -638,11 +639,9 @@ defmodule Loom.Agent.Backend.ClaudeCode do
     usage = message["usage"] || %{}
 
     cond do
-      handle.interrupted? ->
-        # The turn we asked to stop. Claude Code reports it as
-        # `error_during_execution`, which is not an error — and the session
-        # emits its own abort event, so saying anything here double-reports it.
-        {%{handle | interrupted?: false}, []}
+      aborted?(message) ->
+        # Stopped. Reported as `error_during_execution`, which is not an error.
+        {handle, [{:ended, :interrupted, %{usage: usage}}]}
 
       result_ok?(message) ->
         handle = %{handle | context_window: context_window(message)}
@@ -672,6 +671,9 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   end
 
   defp translate(handle, _message), do: {handle, []}
+
+  defp aborted?(%{"terminal_reason" => "aborted_" <> _}), do: true
+  defp aborted?(_message), do: false
 
   # `is_error` first: a turn the API gave up on still says `"subtype":
   # "success"`, with the error in `result` and `api_error_status`.

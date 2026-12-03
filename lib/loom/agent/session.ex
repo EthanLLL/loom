@@ -750,6 +750,9 @@ defmodule Loom.Agent.Session do
     |> finish_turn()
   end
 
+  # The session reports a stop itself, for now.
+  defp apply_out(state, {:ended, :interrupted, _payload}), do: state
+
   defp apply_out(state, {:event, kind, payload}), do: emit(state, kind, payload)
 
   defp failure_message(%{reason: reason}) when is_binary(reason), do: reason

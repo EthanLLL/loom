@@ -30,7 +30,6 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
       pending_blocks: [],
       buffer: "",
       tools: %{},
-      interrupted?: false,
       next_control_id: 1,
       context_tokens: 0,
       context_window: nil,
@@ -432,13 +431,25 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
       assert handle.port == :fake_port
     end
 
-    test "the result of an interrupt we asked for is not reported as a failure" do
-      # Claude Code reports a graceful interrupt as `error_during_execution`
-      # with `terminal_reason: "aborted_streaming"`. It is not an error, and the
-      # session emits its own abort event — reporting it here too would show the
-      # user a failure they caused on purpose.
+    # Recorded from `claude` 2.1.300 (probe interrupt-r1, trimmed): stopped
+    # while `sleep` ran, with a steered message not yet absorbed.
+    @aborted_tools %{
+      "type" => "result",
+      "subtype" => "error_during_execution",
+      "is_error" => true,
+      "stop_reason" => "tool_use",
+      "terminal_reason" => "aborted_tools",
+      "usage" => %{"input_tokens" => 2, "output_tokens" => 89}
+    }
+
+    test "a stopped turn ends interrupted, not failed" do
+      # `error_during_execution` is how Claude Code reports a stop; it is not
+      # an error, whether a tool or the model was running.
+      {_handle, out} = feed(handle(), [@aborted_tools])
+      assert [{:ended, :interrupted, %{usage: %{"output_tokens" => 89}}}] = events(out)
+
       {_handle, out} =
-        feed(handle(%{interrupted?: true}), [
+        feed(handle(), [
           %{
             "type" => "result",
             "subtype" => "error_during_execution",
@@ -447,23 +458,32 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
           }
         ])
 
-      assert out == []
+      assert [{:ended, :interrupted, _}] = events(out)
     end
 
-    test "the flag is cleared, so the next turn reports normally" do
-      {handle, _} =
-        feed(handle(%{interrupted?: true}), [
-          %{"type" => "result", "subtype" => "error_during_execution", "usage" => %{}}
-        ])
-
-      refute handle.interrupted?
+    test "the turn the engine starts itself after a stop is a turn like any other" do
+      # The steered message survived the stop and Claude Code ran it 6 ms
+      # later. Not hidden: it is real work the user can see and stop again.
+      {:ok, handle} = ClaudeCode.interrupt(handle())
 
       {_handle, out} =
         feed(handle, [
-          %{"type" => "result", "subtype" => "error_during_execution", "usage" => %{}}
+          %{"type" => "control_response", "response" => %{"subtype" => "success"}},
+          @aborted_tools,
+          %{"type" => "system", "subtype" => "init", "session_id" => @session_id},
+          %{
+            "type" => "result",
+            "subtype" => "success",
+            "stop_reason" => "end_turn",
+            "usage" => %{}
+          }
         ])
 
-      assert [{:ended, :failed, _}] = events(out)
+      assert [
+               {:ended, :interrupted, _},
+               {:started, %{backend_ref: @session_id}},
+               {:ended, :completed, %{stop_reason: "end_turn"}}
+             ] = events(out)
     end
 
     # Recorded from `claude` 2.1.300 against a stand-in Bedrock that answers
@@ -603,7 +623,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
           %{
             "type" => "result",
             "subtype" => "error_during_execution",
-            "terminal_reason" => "aborted_streaming",
+            "terminal_reason" => "max_turns",
             "usage" => %{}
           }
         ])
