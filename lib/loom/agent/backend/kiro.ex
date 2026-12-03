@@ -50,21 +50,29 @@ defmodule Loom.Agent.Backend.Kiro do
   `models/0` asks `kiro-cli chat --list-models` and keeps the answer a while,
   since it takes a couple of seconds.
 
-  ## Steering and leftovers
+  ## Start and end
+
+  Every prompt gets exactly one `session_info_update` of kind `turn_start`
+  (measured); that is the turn under way. The prompt's reply is its end, never
+  its start.
+
+  ## Steering
 
   `_session/steer {message, messageId}` queues a message that the engine
   injects at its next boundary, inside the running turn (`steering_injected`).
   Measured even for a pure text answer: it kept writing and answered the steer
-  in the same turn. A steer the turn ended without injecting would be lost, so
-  anything still pending when `session/prompt` replies is sent as the next
-  prompt instead of ending the turn.
+  in the same turn. One that arrives as the turn ends is kept by the engine
+  and injected into the next prompt (measured), so nothing is sent again. The
+  request returns at once; a refusal arrives later as an error reply, and is
+  reported as `{:undelivered, ref, message}`.
 
   ## Interrupt
 
   `session/cancel` is a notification. The prompt it cancels replies with
-  `stopReason: "cancelled"`, which is swallowed: the session reports the stop
-  itself. A new `session/prompt` while one is running *also* cancels it, which
-  is why `steer/2` never falls back to that.
+  `stopReason: "cancelled"`, which is the turn ending `:interrupted`. Stopped
+  while the process is still booting, the prompt is dropped and the adapter
+  reports that end itself. A new `session/prompt` while one is running *also*
+  cancels it, which is why `steer/3` never falls back to that.
 
   ## Permissions
 
@@ -87,9 +95,6 @@ defmodule Loom.Agent.Backend.Kiro do
 
   @protocol_version 1
 
-  # After `session/cancel`, how long the prompt gets to reply before the
-  # process is killed: one that ignores a cancel is not trusted with more.
-  @cancel_grace_ms 10_000
   # After `summarization_failed` the engine may never reply to the prompt
   # so the turn is failed after this much silence rather than left hanging.
   @compaction_failed_ms 60_000
@@ -141,11 +146,8 @@ defmodule Loom.Agent.Backend.Kiro do
       pending: nil,
       # Id of the `session/prompt` (or compaction) in flight, if any.
       prompt_id: nil,
-      # Whether this prompt's turn has been reported as running yet.
+      # Whether this prompt's turn has been reported as started yet.
       announced?: false,
-      # Steers sent and not yet injected, oldest first: `{message_id, text}`.
-      steers: [],
-      interrupted?: false,
       # The reason a summarisation failed during this prompt, if one did.
       compaction_error: nil,
       # The composer's choice (nil: Kiro's default), and what the live
@@ -165,7 +167,7 @@ defmodule Loom.Agent.Backend.Kiro do
   @impl Backend
   def run_turn(handle, text) when is_binary(text) do
     work = if String.trim(text) == "/compact", do: :compact, else: {:prompt, text}
-    handle = %{handle | interrupted?: false, steers: [], tools: %{}}
+    handle = %{handle | tools: %{}}
 
     case handle do
       %{phase: :ready} = handle ->
@@ -185,40 +187,39 @@ defmodule Loom.Agent.Backend.Kiro do
   end
 
   @impl Backend
-  def steer(%{phase: :ready, prompt_id: id} = handle, text) when is_integer(id) do
-    message_id = "loom-steer-" <> Acp.random_id()
-
-    handle =
-      Acp.request(
-        handle,
-        "_session/steer",
-        %{
-          "sessionId" => handle.session_id,
-          "message" => text,
-          "messageId" => message_id
-        },
-        {:steer, message_id}
-      )
-
-    {:ok, %{handle | steers: handle.steers ++ [{message_id, text}]}}
+  def steer(%{phase: :ready, prompt_id: id} = handle, text, ref) when is_integer(id) do
+    {:ok,
+     Acp.request(
+       handle,
+       "_session/steer",
+       %{
+         "sessionId" => handle.session_id,
+         "message" => text,
+         "messageId" => "loom-steer-" <> Acp.random_id()
+       },
+       {:steer, ref}
+     )}
   end
 
   # Typed while the process was still booting: it goes out with the prompt.
-  def steer(%{pending: {:prompt, prompt}} = handle, text) do
+  def steer(%{pending: {:prompt, prompt}} = handle, text, _ref) do
     {:ok, %{handle | pending: {:prompt, prompt <> "\n\n" <> text}}}
   end
 
-  def steer(_handle, _text), do: {:error, "no running kiro turn to steer"}
+  def steer(_handle, _text, _ref), do: {:error, "no running kiro turn to steer"}
 
   @impl Backend
   def interrupt(%{phase: :ready, prompt_id: id} = handle) when is_integer(id) do
     Acp.notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
-    Process.send_after(self(), {:kiro_timer, handle.port, :cancel, id}, @cancel_grace_ms)
-    {:ok, %{handle | interrupted?: true}}
+    {:ok, handle}
   end
 
-  # Stopped before the prompt went out: it never will.
-  def interrupt(handle), do: {:ok, %{handle | pending: nil, interrupted?: true}}
+  # Stopped before the prompt went out: it never will, so no engine will say
+  # the turn ended. This does, through the session's mailbox like any output.
+  def interrupt(handle) do
+    send(self(), {:kiro_cancelled, handle.port})
+    {:ok, %{handle | pending: nil}}
+  end
 
   @impl Backend
   def release(%{port: nil} = handle), do: {:ok, handle}
@@ -499,23 +500,14 @@ defmodule Loom.Agent.Backend.Kiro do
 
   def decode(handle, {port, {:exit_status, _status}}) when is_port(port), do: {:ok, handle, []}
 
-  # The cancelled prompt never replied. The session already reported the
-  # stop; a process that ignores a cancel is not trusted with the next turn.
-  def decode(%{port: port, prompt_id: id} = handle, {:kiro_timer, port, :cancel, id})
-      when is_integer(id) do
-    Logger.warning(
-      "Kiro: no reply #{div(@cancel_grace_ms, 1000)} s after cancel; killing kiro-cli"
-    )
-
-    {:ok, %{teardown(handle) | interrupted?: false, steers: []}, []}
-  end
+  def decode(handle, {:kiro_cancelled, _port}), do: {:ok, handle, [{:ended, :interrupted, %{}}]}
 
   def decode(%{port: port, prompt_id: id} = handle, {:kiro_timer, port, :compaction, id})
       when is_integer(id) do
     Acp.notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
     {handle, flushed} = Acp.close_block(handle)
 
-    {:ok, %{handle | prompt_id: nil, steers: []},
+    {:ok, %{handle | prompt_id: nil},
      flushed ++ [{:ended, :failed, %{reason: compaction_reason(handle.compaction_error)}}]}
   end
 
@@ -539,9 +531,7 @@ defmodule Loom.Agent.Backend.Kiro do
   # whole history this way.
   defp dispatch(%{phase: :ready} = handle, %{"method" => "session/update", "params" => params}) do
     if params["sessionId"] == handle.session_id and live?(params["update"]) do
-      {handle, running} = announce(handle)
-      {handle, out} = update(handle, params["update"] || %{})
-      {handle, running ++ out}
+      update(handle, params["update"] || %{})
     else
       {handle, []}
     end
@@ -601,37 +591,19 @@ defmodule Loom.Agent.Backend.Kiro do
   end
 
   defp reply(handle, :prompt, id, outcome) when id == handle.prompt_id do
-    {handle, running} = announce(handle)
     {handle, flushed} = Acp.close_block(handle)
     handle = %{handle | prompt_id: nil}
     {handle, out} = prompt_done(handle, outcome)
-    {handle, running ++ flushed ++ out}
+    {handle, flushed ++ out}
   end
 
   # The reply to a prompt we already gave up on (cancelled, then replaced).
   defp reply(handle, :prompt, _id, _outcome), do: {handle, []}
 
-  defp reply(handle, {:steer, message_id}, _id, {:error, error}) do
-    Logger.warning("Kiro: steer refused: #{Acp.message_of(error)}")
-    # It was never queued, so do not resend it at the turn's end either; the
-    # session will not know, which is the same loss Claude Code risks.
-    {%{handle | steers: List.keydelete(handle.steers, message_id, 0)}, []}
-  end
+  defp reply(handle, {:steer, ref}, _id, {:error, error}),
+    do: {handle, [{:undelivered, ref, Acp.message_of(error)}]}
 
-  # Kiro names the steer itself (measured: ours with `steer-` in front), and
-  # `steering_injected` uses its name.
-  defp reply(handle, {:steer, ours}, _id, {:ok, %{"messageId" => theirs}})
-       when is_binary(theirs) do
-    steers =
-      Enum.map(handle.steers, fn
-        {^ours, text} -> {theirs, text}
-        other -> other
-      end)
-
-    {%{handle | steers: steers}, []}
-  end
-
-  defp reply(handle, {:steer, _}, _id, {:ok, _}), do: {handle, []}
+  defp reply(handle, {:steer, _ref}, _id, {:ok, _}), do: {handle, []}
 
   defp reply(handle, :set_model, _id, {:error, error}) do
     Logger.warning("Kiro: cannot select model: #{Acp.message_of(error)}")
@@ -696,41 +668,17 @@ defmodule Loom.Agent.Backend.Kiro do
 
     case handle.pending do
       nil -> {handle, []}
-      work -> handle |> send_work(work) |> announce()
+      work -> {send_work(handle, work), []}
     end
   end
-
-  # The session waits in `:starting` until told the turn is under way. A warm
-  # process gives no handshake to say so, so the first word from the engine
-  # about this prompt does. Not for a prompt already interrupted: the session
-  # has moved on, and a late "running" would leave it showing a turn that
-  # never ends.
-  defp announce(%{prompt_id: id, announced?: false, interrupted?: false} = handle)
-       when is_integer(id) do
-    {%{handle | announced?: true}, [{:started, %{backend_ref: handle.session_id}}]}
-  end
-
-  defp announce(handle), do: {handle, []}
 
   defp boot_failed(handle, step, error) do
     handle = teardown(%{handle | pending: nil})
     {handle, [{:ended, :failed, %{reason: "kiro #{step} failed: #{Acp.message_of(error)}"}}]}
   end
 
-  defp prompt_done(%{interrupted?: true} = handle, _outcome) do
-    # We asked for it; the session has already reported the stop.
-    {%{handle | interrupted?: false, steers: []}, []}
-  end
-
   defp prompt_done(handle, {:error, error}) do
-    {%{handle | steers: []}, [{:ended, :failed, %{reason: Acp.message_of(error)}}]}
-  end
-
-  # Steers the turn ended without injecting: they become the next prompt, so
-  # the message lands late rather than never. The turn goes on.
-  defp prompt_done(%{steers: [_ | _] = steers} = handle, {:ok, _result}) do
-    text = Enum.map_join(steers, "\n\n", fn {_id, text} -> text end)
-    {send_work(%{handle | steers: []}, {:prompt, text}), []}
+    {handle, [{:ended, :failed, %{reason: Acp.message_of(error)}}]}
   end
 
   defp prompt_done(handle, {:ok, %{"success" => false}}) do
@@ -740,7 +688,7 @@ defmodule Loom.Agent.Backend.Kiro do
   defp prompt_done(handle, {:ok, result}) do
     case result["stopReason"] do
       "cancelled" ->
-        {handle, []}
+        {handle, [{:ended, :interrupted, %{}}]}
 
       "refusal" ->
         {handle, [{:ended, :failed, %{reason: "the model refused to continue"}}]}
@@ -800,8 +748,11 @@ defmodule Loom.Agent.Backend.Kiro do
 
   defp info(handle, %{"kind" => "context_usage"} = kiro), do: {context(handle, kiro), []}
 
-  defp info(handle, %{"kind" => "steering_injected", "messageId" => id}) do
-    {%{handle | steers: List.keydelete(handle.steers, id, 0)}, []}
+  # The start of the prompt in flight; one per prompt. With none in flight
+  # there is no turn of ours to start.
+  defp info(%{prompt_id: id, announced?: false} = handle, %{"kind" => "turn_start"} = kiro)
+       when is_integer(id) do
+    {%{handle | announced?: true}, [{:started, %{backend_ref: kiro["turnId"]}}]}
   end
 
   # An automatic summarisation at the threshold, or the one `/compact` asked for.

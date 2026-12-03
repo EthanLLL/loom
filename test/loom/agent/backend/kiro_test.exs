@@ -97,8 +97,9 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert handle.phase == :opening
       assert handle.requests == %{2 => :new}
 
+      # The prompt goes out; the turn has not started until the engine says so.
       {handle, out} = feed(handle, reply(2, %{"sessionId" => "sess_new"}))
-      assert [{:started, %{backend_ref: "sess_new"}}] = events(out)
+      assert events(out) == []
       assert handle.phase == :ready
       # 3 is session/set_mode: the session's own agent.
       assert handle.requests[3] == :set_mode
@@ -126,7 +127,7 @@ defmodule Loom.Agent.Backend.KiroTest do
           reply(2, %{"modes" => %{}, "_meta" => %{"contextUsage" => %{"usagePercentage" => 4.0}}})
         )
 
-      assert [{:started, _}] = events(out)
+      assert events(out) == []
       assert handle.prompt_id == 4
       assert handle.context_tokens == 40_000
     end
@@ -251,7 +252,7 @@ defmodule Loom.Agent.Backend.KiroTest do
 
     test "a message typed while booting goes out with the prompt" do
       assert {:ok, %{pending: {:prompt, "hello\n\nand this"}}} =
-               Kiro.steer(booting(nil), "and this")
+               Kiro.steer(booting(nil), "and this", 7)
     end
 
     test "an interrupt while booting means the prompt never goes out" do
@@ -396,7 +397,7 @@ defmodule Loom.Agent.Backend.KiroTest do
   end
 
   describe "running" do
-    test "a warm process's turn is announced by the engine's first word" do
+    test "a turn starts with the engine's turn_start, once" do
       # A live port, so run_turn/2 writes to it instead of spawning kiro-cli.
       port = Port.open({:spawn_executable, "/bin/sleep"}, [:binary, args: ["30"]])
       on_exit(fn -> if Port.info(port), do: Port.close(port) end)
@@ -405,16 +406,29 @@ defmodule Loom.Agent.Backend.KiroTest do
       refute handle.announced?
       handle = %{handle | port: :fake_port}
 
-      {handle, out} = feed(handle, message_chunk("hi"))
-      assert [{:started, %{backend_ref: @sid}}] = events(out)
+      # What setting the mode and model provokes is not the turn starting.
+      {handle, out} =
+        feed(handle, update(%{"sessionUpdate" => "current_mode_update", "currentModeId" => "x"}))
 
-      {_handle, out} = feed(handle, message_chunk(" there"))
+      assert events(out) == []
+
+      {handle, out} = feed(handle, info(%{"kind" => "turn_start", "turnId" => "t1"}))
+      assert [{:started, %{backend_ref: "t1"}}] = events(out)
+
+      {_handle, out} = feed(handle, [message_chunk("hi"), info(%{"kind" => "turn_start"})])
       assert events(out) == []
     end
 
-    test "a turn the engine said nothing during is still announced before it ends" do
+    test "a turn_start with no prompt in flight starts nothing" do
+      {_handle, out} =
+        feed(ready(%{prompt_id: nil, announced?: false}), info(%{"kind" => "turn_start"}))
+
+      assert out == []
+    end
+
+    test "the prompt's reply is an end, never a start" do
       {_handle, out} = feed(ready(%{announced?: false}), reply(7, %{"success" => true}))
-      assert [{:started, _}, {:ended, :completed, _}] = events(out)
+      assert [{:ended, :completed, _}] = events(out)
     end
   end
 
@@ -445,21 +459,18 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert [{:ended, :failed, %{reason: "Internal error: throttled"}}] = events(out)
     end
 
-    test "interrupted before the engine said a word, the cancelled reply does not restart it" do
-      {:ok, handle} = Kiro.interrupt(ready(%{announced?: false}))
-
-      {_handle, out} =
-        feed(handle, [message_chunk("late"), reply(7, %{"stopReason" => "cancelled"})])
-
-      refute Enum.any?(events(out), &match?({:status, _}, &1))
+    test "a cancelled prompt ends the turn interrupted" do
+      {:ok, handle} = Kiro.interrupt(ready())
+      {handle, out} = feed(handle, reply(7, %{"stopReason" => "cancelled"}))
+      assert [{:ended, :interrupted, %{}}] = events(out)
+      assert handle.prompt_id == nil
     end
 
-    test "the reply to an interrupt we asked for is silent" do
-      {:ok, handle} = Kiro.interrupt(ready())
-      assert handle.interrupted?
-      {handle, out} = feed(handle, reply(7, %{"stopReason" => "cancelled"}))
-      assert events(out) == []
-      refute handle.interrupted?
+    test "stopped while booting, the prompt is dropped and the adapter says the turn ended" do
+      {:ok, handle} = Kiro.interrupt(booting(nil))
+      assert handle.pending == nil
+      assert_received {:kiro_cancelled, _} = message
+      assert {:ok, _handle, [{:ended, :interrupted, %{}}]} = Kiro.decode(handle, message)
     end
 
     test "the reply to an older prompt is not this turn's end" do
@@ -538,14 +549,6 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert {:ok, ^handle, []} = Kiro.decode(handle, {:kiro_timer, :fake_port, :compaction, 7})
     end
 
-    test "a cancel the engine never answers kills the process" do
-      {:ok, handle} = Kiro.interrupt(ready())
-      {:ok, handle, out} = Kiro.decode(handle, {:kiro_timer, :fake_port, :cancel, 7})
-      assert out == []
-      assert {handle.port, handle.phase, handle.prompt_id} == {nil, nil, nil}
-      refute handle.interrupted?
-    end
-
     test "a compaction is reported, and its reply ends the turn" do
       {handle, out} =
         feed(
@@ -577,37 +580,38 @@ defmodule Loom.Agent.Backend.KiroTest do
 
   describe "steering" do
     test "joins the running turn" do
-      {:ok, handle} = Kiro.steer(ready(), "also this")
-      assert [{"loom-steer-" <> _ = id, "also this"}] = handle.steers
-      assert handle.requests[handle.next_id - 1] == {:steer, id}
+      {:ok, handle} = Kiro.steer(ready(), "also this", 42)
+      assert handle.requests[handle.next_id - 1] == {:steer, 42}
     end
 
-    test "is refused with no turn to join, so the session queues it" do
-      assert {:error, _} = Kiro.steer(ready(%{prompt_id: nil}), "late")
+    test "is refused with no turn to join" do
+      assert {:error, _} = Kiro.steer(ready(%{prompt_id: nil}), "late", 42)
     end
 
-    test "an injected steer is done with, under the name Kiro gave it" do
-      {:ok, handle} = Kiro.steer(ready(), "also this")
-      [{ours, _}] = handle.steers
-      request = handle.next_id - 1
+    test "a refusal arriving later names the message it refused" do
+      {:ok, handle} = Kiro.steer(ready(), "also this", 42)
+
+      {_handle, out} =
+        feed(handle, %{
+          "jsonrpc" => "2.0",
+          "id" => handle.next_id - 1,
+          "error" => %{"code" => -32603, "message" => "Internal error"}
+        })
+
+      assert out == [{:undelivered, 42, "Internal error"}]
+    end
+
+    test "the turn ends once, however its steers went" do
+      # A steer the turn ended without injecting is the engine's to keep and
+      # inject into the next prompt (measured); sending it again doubled it.
+      {:ok, handle} = Kiro.steer(ready(), "also this", 42)
 
       {handle, []} =
-        feed(handle, reply(request, %{"queued" => true, "messageId" => "steer-" <> ours}))
+        feed(handle, reply(handle.next_id - 1, %{"queued" => true, "messageId" => "steer-x"}))
 
-      {handle, []} =
-        feed(handle, info(%{"kind" => "steering_injected", "messageId" => "steer-" <> ours}))
-
-      assert handle.steers == []
-      {_handle, out} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
-      assert [{:ended, :completed, _}] = events(out)
-    end
-
-    test "one the turn ended without becomes the next prompt" do
-      {:ok, handle} = Kiro.steer(ready(), "also this")
       {handle, out} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
-      assert events(out) == []
-      assert handle.steers == []
-      assert is_integer(handle.prompt_id) and handle.prompt_id != 7
+      assert [{:ended, :completed, _}] = events(out)
+      assert handle.prompt_id == nil
     end
   end
 

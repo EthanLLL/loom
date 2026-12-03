@@ -753,6 +753,11 @@ defmodule Loom.Agent.Session do
   # The session reports a stop itself, for now.
   defp apply_out(state, {:ended, :interrupted, _payload}), do: state
 
+  defp apply_out(state, {:undelivered, _ref, message}) do
+    Logger.warning("Loom.Agent.Session #{state.id}: steer refused: #{message}")
+    state
+  end
+
   defp apply_out(state, {:event, kind, payload}), do: emit(state, kind, payload)
 
   defp failure_message(%{reason: reason}) when is_binary(reason), do: reason
@@ -775,7 +780,9 @@ defmodule Loom.Agent.Session do
   # queue instead — Codex refuses to steer a turn that ended under us, and a
   # message delivered late is better than one dropped.
   defp steer(state, text) do
-    case Backend.impl(state.backend).steer(state.handle, text) do
+    # The `:user` event just emitted names the message, should the engine
+    # refuse it later.
+    case Backend.impl(state.backend).steer(state.handle, text, state.seq) do
       {:ok, handle} ->
         {:reply, {:ok, :steered}, cancel_release(%{state | handle: handle})}
 

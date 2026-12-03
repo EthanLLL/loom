@@ -256,8 +256,8 @@ defmodule Loom.Agent.Backend.CodexTest do
     test "/compact cannot join a running turn, so it waits in the queue" do
       # Steered in, the model would read it as text. Refusing is what makes the
       # session queue it and run it as its own turn once this one ends.
-      assert {:error, _} = Codex.steer(handle(), "/compact")
-      assert {:error, _} = Codex.steer(handle(), "  /compact\n")
+      assert {:error, _} = Codex.steer(handle(), "/compact", 7)
+      assert {:error, _} = Codex.steer(handle(), "  /compact\n", 7)
     end
   end
 

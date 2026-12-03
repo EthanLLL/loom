@@ -128,7 +128,8 @@ defmodule Loom.Agent.Backend do
   """
   @type out ::
           {:started, map()}
-          | {:ended, :completed | :failed, map()}
+          | {:ended, :completed | :failed | :interrupted, map()}
+          | {:undelivered, ref :: term(), String.t()}
           | {:event, kind :: atom(), payload :: map()}
           | {:delta, map()}
 
@@ -172,10 +173,12 @@ defmodule Loom.Agent.Backend do
   Inject `text` into the turn that is currently running.
 
   Must fail rather than silently start a new turn when there is nothing to join:
-  the session falls back to `run_turn/2` on an error, and a message delivered to
-  the wrong turn is worse than one delivered late.
+  the session marks the message undelivered on an error, and a message
+  delivered to the wrong turn is worse than one not delivered. An engine that
+  refuses only later says so as `{:undelivered, ref, message}` from `decode/2`;
+  `ref` is the session's, and means nothing to the adapter.
   """
-  @callback steer(handle, text :: String.t()) :: {:ok, handle} | {:error, term()}
+  @callback steer(handle, text :: String.t(), ref :: term()) :: {:ok, handle} | {:error, term()}
 
   @doc """
   Abort the running turn, equivalent to pressing escape.

@@ -74,6 +74,13 @@ defmodule Loom.Agent.Backend.KiroPortTest do
          "params" => %{"sessionId" => "sess_fake", "update" => update}
        }}
 
+  defp turn_start,
+    do:
+      update(%{
+        "sessionUpdate" => "session_info_update",
+        "_meta" => %{"kiro" => %{"kind" => "turn_start", "turnId" => "turn_fake"}}
+      })
+
   defp chunk(text),
     do:
       update(%{
@@ -124,6 +131,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
         :take,
         reply(3, %{}),
         :take,
+        turn_start(),
         chunk("Hel"),
         chunk("lo"),
         update(%{
@@ -162,7 +170,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     {handle, out} = pump(handle, fn _h, out -> ended?(out) end)
 
     assert [
-             {:started, %{backend_ref: "sess_fake"}},
+             {:started, %{backend_ref: "turn_fake"}},
              {:assistant_text, %{text: "Hello"}},
              {:tool_use, %{id: "t1", name: "shell", input: %{"command" => "ls"}}},
              {:tool_result, %{id: "t1", status: :ok, output: "a b\n"}},
@@ -193,7 +201,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     refute File.exists?(Kiro.agent_path("a_1"))
   end
 
-  test "an interrupt is a cancel, and the cancelled reply ends nothing", %{tmp_dir: dir} do
+  test "an interrupt is a cancel, and the cancelled reply ends the turn", %{tmp_dir: dir} do
     log =
       fake_cli(dir, [
         :take,
@@ -203,6 +211,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
         :take,
         reply(3, %{}),
         :take,
+        turn_start(),
         chunk("working"),
         :take,
         reply(4, %{"stopReason" => "cancelled"}),
@@ -220,9 +229,8 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     {:ok, handle} = Kiro.interrupt(handle)
     {handle, out} = pump(handle, fn h, _out -> h.prompt_id == nil end)
 
-    # The streamed text is kept; no ending is reported: the session reports
-    # the stop itself.
-    refute ended?(out)
+    # The streamed text is kept, and the turn ends as stopped.
+    assert [{:assistant_text, %{text: "working"}}, {:ended, :interrupted, %{}}] = events(out)
 
     assert [%{"method" => "session/cancel", "params" => %{"sessionId" => "sess_fake"}}] =
              sent(log) |> Enum.drop(4)
@@ -270,6 +278,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
       :take,
       reply(2, %{"sessionId" => "sess_fake", "modes" => %{}}),
       :take,
+      turn_start(),
       chunk("half an ans"),
       {:exit, 3}
     ])

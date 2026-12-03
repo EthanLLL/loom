@@ -242,12 +242,12 @@ defmodule Loom.Agent.Backend.Codex do
   defp compact?(text), do: String.trim(text) == "/compact"
 
   @impl Backend
-  def steer(%{turn_id: nil}, _text) do
+  def steer(%{turn_id: nil}, _text, _ref) do
     # No turn to join. The session falls back to starting one.
     {:error, "no running codex turn to steer"}
   end
 
-  def steer(handle, text) when is_binary(text) do
+  def steer(handle, text, _ref) when is_binary(text) do
     if compact?(text) do
       # A compaction cannot join a turn, and sent as a steer it would be read
       # as text.

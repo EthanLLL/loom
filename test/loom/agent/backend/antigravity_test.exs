@@ -296,7 +296,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
       port = Port.open({:spawn_executable, "/bin/sleep"}, [:binary, args: ["30"]])
       on_exit(fn -> if Port.info(port), do: Port.close(port) end)
 
-      {:ok, handle} = Antigravity.steer(ready(%{port: port}), "stop at 5")
+      {:ok, handle} = Antigravity.steer(ready(%{port: port}), "stop at 5", 7)
       assert handle.prompt_id == 8
       assert handle.announced?
       handle = %{handle | port: :fake_port}
@@ -311,11 +311,11 @@ defmodule Loom.Agent.Backend.AntigravityTest do
 
     test "typed while booting, it goes out with the prompt" do
       assert {:ok, %{pending: "hi\n\nand this"}} =
-               Antigravity.steer(booting(:initializing), "and this")
+               Antigravity.steer(booting(:initializing), "and this", 7)
     end
 
     test "with no turn there is nothing to steer" do
-      assert {:error, _} = Antigravity.steer(ready(%{prompt_id: nil}), "late")
+      assert {:error, _} = Antigravity.steer(ready(%{prompt_id: nil}), "late", 7)
     end
   end
 

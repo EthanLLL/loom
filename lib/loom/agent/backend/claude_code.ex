@@ -203,13 +203,13 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   end
 
   @impl Backend
-  def steer(%{port: nil}, _text) do
+  def steer(%{port: nil}, _text, _ref) do
     # Nothing is running, so there is nothing to join. The session falls back to
     # starting a turn.
     {:error, "no live claude process to steer"}
   end
 
-  def steer(handle, text) when is_binary(text) do
+  def steer(handle, text, _ref) when is_binary(text) do
     # Same pipe as run_turn/2: Claude Code decides where it lands, and mid-turn
     # it lands at the next tool-result boundary.
     {:ok, write(handle, message_line(text))}

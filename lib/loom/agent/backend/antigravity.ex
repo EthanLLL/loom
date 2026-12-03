@@ -136,16 +136,16 @@ defmodule Loom.Agent.Backend.Antigravity do
   end
 
   @impl Backend
-  def steer(%{phase: :ready, prompt_id: id} = handle, text) when is_integer(id) do
+  def steer(%{phase: :ready, prompt_id: id} = handle, text, _ref) when is_integer(id) do
     {:ok, send_prompt(handle, text)}
   end
 
   # Typed while the process was still booting: it goes out with the prompt.
-  def steer(%{pending: prompt} = handle, text) when is_binary(prompt) do
+  def steer(%{pending: prompt} = handle, text, _ref) when is_binary(prompt) do
     {:ok, %{handle | pending: prompt <> "\n\n" <> text}}
   end
 
-  def steer(_handle, _text), do: {:error, "no running antigravity turn to steer"}
+  def steer(_handle, _text, _ref), do: {:error, "no running antigravity turn to steer"}
 
   @impl Backend
   def interrupt(%{phase: :ready, prompt_id: id} = handle) when is_integer(id) do

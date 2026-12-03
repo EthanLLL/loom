@@ -166,7 +166,7 @@ defmodule Loom.BackendStub do
   end
 
   @impl Loom.Agent.Backend
-  def steer(handle, text) do
+  def steer(handle, text, _ref) do
     case GenServer.call(__MODULE__, {:steer, text}) do
       :ok -> {:ok, handle}
       {:error, reason} -> {:error, reason}
