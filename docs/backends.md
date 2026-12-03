@@ -43,8 +43,7 @@ An adapter passes requests through and translates what its engine says: a turn
 starts and ends only on the engine's explicit signal (the start and end columns
 of §6), `reason` being `:completed`, `:failed` or `:interrupted`. No guards, no
 swallowed replies, no timers, no kills; the session decides what a signal means
-for its status ([architecture.md §2.1](architecture.md)). Kiro's 60 s
-compaction-failure timer (§6.3) is the one timer left.
+for its status ([architecture.md §2.1](architecture.md)).
 
 Header fields per backend:
 
@@ -425,7 +424,7 @@ Tool names: `shell`, `apply_patch`, `web_search`, else the item's `tool`.
 | `session_info_update` `context_usage` | context size (§6.4) |
 | `session_info_update` `turn_completion` | real window and context size (§6.4) |
 | `session_info_update` `summarization_completed` (status nil / success) | `:compacted` |
-| `session_info_update` `summarization_failed` | reason kept; 60 s with no prompt reply fails the turn |
+| `session_info_update` `summarization_failed` | reason kept for the prompt reply that ends the turn |
 | `session_info_update` `model_fallback` | logged |
 | other updates (plans, modes, commands, our echo) | nothing |
 | prompt reply `stopReason: "cancelled"` | `{:ended, :interrupted, _}` |
@@ -443,8 +442,8 @@ Tool names: `shell`, `apply_patch`, `web_search`, else the item's `tool`.
 A prompt reply is only ever an end, never a start: a turn whose `turn_start`
 never came goes from `:starting` straight to `:idle`. Antigravity has no
 `turn_start`, so its start is the first live `session/update` while a prompt is
-in flight; its mapping is otherwise Kiro's, minus the compaction timer, and the
-reply to a prompt a steer replaced (`end_turn`, at once) is nothing.
+in flight; its mapping is otherwise Kiro's, and the reply to a prompt a steer
+replaced (`end_turn`, at once) is nothing.
 
 ACP text has no block id. A change of kind or of `_meta.kiro.replayId`, a tool
 call, or the prompt's reply closes a block; Loom mints random block ids

@@ -95,10 +95,6 @@ defmodule Loom.Agent.Backend.Kiro do
 
   @protocol_version 1
 
-  # After `summarization_failed` the engine may never reply to the prompt
-  # so the turn is failed after this much silence rather than left hanging.
-  @compaction_failed_ms 60_000
-
   # What Kiro is told for `_kiro/userInput`: Loom has no question UI.
   @no_user_input "The user is not available to answer questions mid-turn. " <>
                    "Use your best judgement, say what you assumed, and continue."
@@ -502,18 +498,6 @@ defmodule Loom.Agent.Backend.Kiro do
 
   def decode(handle, {:kiro_cancelled, _port}), do: {:ok, handle, [{:ended, :interrupted, %{}}]}
 
-  def decode(%{port: port, prompt_id: id} = handle, {:kiro_timer, port, :compaction, id})
-      when is_integer(id) do
-    Acp.notify(handle, "session/cancel", %{"sessionId" => handle.session_id})
-    {handle, flushed} = Acp.close_block(handle)
-
-    {:ok, %{handle | prompt_id: nil},
-     flushed ++ [{:ended, :failed, %{reason: compaction_reason(handle.compaction_error)}}]}
-  end
-
-  # A timer for a prompt that has since ended.
-  def decode(handle, {:kiro_timer, _port, _kind, _id}), do: {:ok, handle, []}
-
   def decode(_handle, _message), do: :ignore
 
   # A reply to something we asked.
@@ -762,20 +746,10 @@ defmodule Loom.Agent.Backend.Kiro do
       else: {handle, []}
   end
 
-  # A failed summarisation can leave the prompt with no reply at all; see
-  # `@compaction_failed_ms`.
-  defp info(%{prompt_id: id} = handle, %{"kind" => "summarization_failed"} = kiro) do
+  # Kept for the prompt's reply, which ends the turn and says why.
+  defp info(handle, %{"kind" => "summarization_failed"} = kiro) do
     reason = failure_detail(kiro) || "no reason given"
     Logger.warning("Kiro: summarisation failed: #{reason}")
-
-    if is_integer(id),
-      do:
-        Process.send_after(
-          self(),
-          {:kiro_timer, handle.port, :compaction, id},
-          @compaction_failed_ms
-        )
-
     {%{handle | compaction_error: reason}, []}
   end
 

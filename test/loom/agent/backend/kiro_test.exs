@@ -518,7 +518,7 @@ defmodule Loom.Agent.Backend.KiroTest do
                events(out)
     end
 
-    test "a failed summarisation fails the turn if the engine goes quiet" do
+    test "a failed summarisation ends the turn when the prompt replies" do
       failed =
         info(%{
           "kind" => "summarization_failed",
@@ -529,24 +529,13 @@ defmodule Loom.Agent.Backend.KiroTest do
         })
 
       {handle, []} = feed(ready(), failed)
-      assert handle.compaction_error == "context window overflowed"
-
-      {:ok, handle, out} = Kiro.decode(handle, {:kiro_timer, :fake_port, :compaction, 7})
+      {_handle, out} = feed(handle, reply(7, %{"success" => false}))
 
       assert [
                {:ended, :failed,
                 %{reason: "kiro could not compact the conversation: context window overflowed"}}
              ] =
                events(out)
-
-      assert handle.prompt_id == nil
-      # The late reply, if it ever comes, is not a second ending.
-      assert {_, []} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
-    end
-
-    test "a timer for a prompt that already ended does nothing" do
-      handle = ready(%{prompt_id: 9})
-      assert {:ok, ^handle, []} = Kiro.decode(handle, {:kiro_timer, :fake_port, :compaction, 7})
     end
 
     test "a compaction is reported, and its reply ends the turn" do
