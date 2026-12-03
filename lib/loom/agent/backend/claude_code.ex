@@ -470,7 +470,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   defp exited(handle, status) do
     {:ok, %{handle | port: nil, os_pid: nil, booting: nil},
      [
-       {:event, :turn_failed,
+       {:ended, :failed,
         %{reason: "claude exited with status #{status} before finishing the turn"}}
      ]}
   end
@@ -501,7 +501,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
         booting: nil
     }
 
-    {handle, [{:event, :status, %{status: :running, backend_ref: handle.session_id}}]}
+    {handle, [{:started, %{backend_ref: handle.session_id}}]}
   end
 
   defp translate(handle, %{"type" => "system", "subtype" => "permission_denied"} = message) do
@@ -649,7 +649,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
 
         {handle,
          [
-           {:event, :turn_done,
+           {:ended, :completed,
             %{
               stop_reason: message["stop_reason"],
               usage: usage,
@@ -661,7 +661,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       true ->
         {handle,
          [
-           {:event, :turn_failed,
+           {:ended, :failed,
             %{
               reason: failure_reason(message),
               terminal_reason: message["terminal_reason"],

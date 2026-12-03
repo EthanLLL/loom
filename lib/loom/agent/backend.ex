@@ -99,8 +99,17 @@ defmodule Loom.Agent.Backend do
   @typedoc """
   What `decode/2` produces, in the order it must be delivered.
 
-  Two kinds, because the existing client protocol has two layers and they are
-  not interchangeable:
+  The turn's own lifecycle is tagged apart, so the session alone decides what
+  it does to the status:
+
+    * `{:started, %{backend_ref: term}}` — the engine says the turn is under
+      way.
+    * `{:ended, reason, payload}` — the engine says it is over, `reason` one
+      of `:completed` (payload: `stop_reason`, `usage`, `context_tokens`,
+      `context_window`) or `:failed` (payload: `reason`, a string).
+
+  Everything else is content, in two kinds, because the existing client
+  protocol has two layers and they are not interchangeable:
 
     * `{:event, kind, payload}` — numbered, persisted to `events.jsonl`,
       replayable to a client that reattaches. The source of truth.
@@ -117,7 +126,11 @@ defmodule Loom.Agent.Backend do
   Order within the list is preserved: a block's `:block_start` delta has to reach
   clients before the deltas that fill it.
   """
-  @type out :: {:event, kind :: atom(), payload :: map()} | {:delta, map()}
+  @type out ::
+          {:started, map()}
+          | {:ended, :completed | :failed, map()}
+          | {:event, kind :: atom(), payload :: map()}
+          | {:delta, map()}
 
   @doc """
   Begin a brand-new backend conversation.

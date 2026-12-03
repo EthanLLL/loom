@@ -356,7 +356,7 @@ defmodule Loom.Agent.Backend.Antigravity do
       {:ok, handle,
        out ++
          [
-           {:event, :turn_failed,
+           {:ended, :failed,
             %{reason: "agy exited with status #{status} before finishing the turn"}}
          ]}
     else
@@ -485,8 +485,7 @@ defmodule Loom.Agent.Backend.Antigravity do
   # late "running" would leave it showing a turn that never ends.
   defp announce(%{prompt_id: id, announced?: false, interrupted?: false} = handle)
        when is_integer(id) do
-    {%{handle | announced?: true},
-     [{:event, :status, %{status: :running, backend_ref: handle.session_id}}]}
+    {%{handle | announced?: true}, [{:started, %{backend_ref: handle.session_id}}]}
   end
 
   defp announce(handle), do: {handle, []}
@@ -495,7 +494,7 @@ defmodule Loom.Agent.Backend.Antigravity do
     handle = teardown(%{handle | pending: nil})
 
     {handle,
-     [{:event, :turn_failed, %{reason: "antigravity #{step} failed: #{Acp.message_of(error)}"}}]}
+     [{:ended, :failed, %{reason: "antigravity #{step} failed: #{Acp.message_of(error)}"}}]}
   end
 
   defp prompt_done(%{interrupted?: true} = handle, _outcome) do
@@ -503,7 +502,7 @@ defmodule Loom.Agent.Backend.Antigravity do
   end
 
   defp prompt_done(handle, {:error, error}) do
-    {handle, [{:event, :turn_failed, %{reason: Acp.message_of(error)}}]}
+    {handle, [{:ended, :failed, %{reason: Acp.message_of(error)}}]}
   end
 
   defp prompt_done(handle, {:ok, result}) do
@@ -512,12 +511,12 @@ defmodule Loom.Agent.Backend.Antigravity do
         {handle, []}
 
       "refusal" ->
-        {handle, [{:event, :turn_failed, %{reason: "the model refused to continue"}}]}
+        {handle, [{:ended, :failed, %{reason: "the model refused to continue"}}]}
 
       reason ->
         {handle,
          [
-           {:event, :turn_done,
+           {:ended, :completed,
             %{
               stop_reason: reason || "end_turn",
               context_tokens: handle.context_tokens,

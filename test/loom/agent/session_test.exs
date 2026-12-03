@@ -72,7 +72,7 @@ defmodule Loom.Agent.SessionTest do
   end
 
   defp finish_turn(id, payload \\ %{}) do
-    backend_sends(id, [{:event, :turn_done, payload}])
+    backend_sends(id, [{:ended, :completed, payload}])
   end
 
   describe "starting a session" do
@@ -439,7 +439,7 @@ defmodule Loom.Agent.SessionTest do
       BackendStub.await_turn()
 
       backend_sends(id, [
-        {:event, :status, %{status: :running}},
+        {:started, %{}},
         {:event, :assistant_text, %{block_id: "b1", text: "hi there"}}
       ])
 
@@ -510,7 +510,7 @@ defmodule Loom.Agent.SessionTest do
       Agent.submit(id, "go")
       BackendStub.await_turn()
 
-      backend_sends(id, [{:event, :turn_failed, %{reason: "the app-server restarted mid-turn"}}])
+      backend_sends(id, [{:ended, :failed, %{reason: "the app-server restarted mid-turn"}}])
 
       assert_receive {:agent_event, ^id, %{kind: :error, payload: %{message: message}}}, 500
       assert message =~ "restarted"
@@ -525,7 +525,7 @@ defmodule Loom.Agent.SessionTest do
       BackendStub.fail_next_steer()
       Agent.submit(id, "and then this")
 
-      backend_sends(id, [{:event, :turn_failed, %{reason: "boom"}}])
+      backend_sends(id, [{:ended, :failed, %{reason: "boom"}}])
 
       assert BackendStub.await_turn() == "and then this"
     end
@@ -702,7 +702,7 @@ defmodule Loom.Agent.SessionTest do
       BackendStub.await_turn()
       assert_receive {:agent_event, ^id, %{kind: :status, payload: %{status: :starting}}}, 500
 
-      backend_sends(id, [{:event, :status, %{status: :running}}])
+      backend_sends(id, [{:started, %{}}])
       assert_receive {:agent_event, ^id, %{kind: :status, payload: %{status: :running}}}, 500
 
       finish_turn(id)
@@ -747,7 +747,7 @@ defmodule Loom.Agent.SessionTest do
       Agent.submit(id, "go")
       BackendStub.await_turn()
       backend_sends(id, [{:event, :assistant_text, %{block_id: "b1", text: "Starting."}}])
-      backend_sends(id, [{:event, :turn_failed, %{reason: "boom"}}])
+      backend_sends(id, [{:ended, :failed, %{reason: "boom"}}])
 
       assert_receive {:turn_ended, ^id, %{outcome: {:error, "boom"}}}, 500
     end
@@ -859,7 +859,7 @@ defmodule Loom.Agent.SessionTest do
       Agent.submit(id, "go")
       BackendStub.await_turn()
       write_output(id, "partial.csv", "a,b")
-      backend_sends(id, [{:event, :turn_failed, %{reason: "boom"}}])
+      backend_sends(id, [{:ended, :failed, %{reason: "boom"}}])
       assert [%{files: [%{path: "partial.csv"}]}] = output_events(id)
 
       Agent.submit(id, "again")

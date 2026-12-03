@@ -488,7 +488,7 @@ defmodule Loom.Agent.Backend.Kiro do
       {:ok, handle,
        out ++
          [
-           {:event, :turn_failed,
+           {:ended, :failed,
             %{reason: "kiro-cli exited with status #{status} before finishing the turn"}}
          ]}
     else
@@ -516,7 +516,7 @@ defmodule Loom.Agent.Backend.Kiro do
     {handle, flushed} = Acp.close_block(handle)
 
     {:ok, %{handle | prompt_id: nil, steers: []},
-     flushed ++ [{:event, :turn_failed, %{reason: compaction_reason(handle.compaction_error)}}]}
+     flushed ++ [{:ended, :failed, %{reason: compaction_reason(handle.compaction_error)}}]}
   end
 
   # A timer for a prompt that has since ended.
@@ -707,15 +707,14 @@ defmodule Loom.Agent.Backend.Kiro do
   # never ends.
   defp announce(%{prompt_id: id, announced?: false, interrupted?: false} = handle)
        when is_integer(id) do
-    {%{handle | announced?: true},
-     [{:event, :status, %{status: :running, backend_ref: handle.session_id}}]}
+    {%{handle | announced?: true}, [{:started, %{backend_ref: handle.session_id}}]}
   end
 
   defp announce(handle), do: {handle, []}
 
   defp boot_failed(handle, step, error) do
     handle = teardown(%{handle | pending: nil})
-    {handle, [{:event, :turn_failed, %{reason: "kiro #{step} failed: #{Acp.message_of(error)}"}}]}
+    {handle, [{:ended, :failed, %{reason: "kiro #{step} failed: #{Acp.message_of(error)}"}}]}
   end
 
   defp prompt_done(%{interrupted?: true} = handle, _outcome) do
@@ -724,7 +723,7 @@ defmodule Loom.Agent.Backend.Kiro do
   end
 
   defp prompt_done(handle, {:error, error}) do
-    {%{handle | steers: []}, [{:event, :turn_failed, %{reason: Acp.message_of(error)}}]}
+    {%{handle | steers: []}, [{:ended, :failed, %{reason: Acp.message_of(error)}}]}
   end
 
   # Steers the turn ended without injecting: they become the next prompt, so
@@ -735,7 +734,7 @@ defmodule Loom.Agent.Backend.Kiro do
   end
 
   defp prompt_done(handle, {:ok, %{"success" => false}}) do
-    {handle, [{:event, :turn_failed, %{reason: compaction_reason(handle.compaction_error)}}]}
+    {handle, [{:ended, :failed, %{reason: compaction_reason(handle.compaction_error)}}]}
   end
 
   defp prompt_done(handle, {:ok, result}) do
@@ -744,12 +743,12 @@ defmodule Loom.Agent.Backend.Kiro do
         {handle, []}
 
       "refusal" ->
-        {handle, [{:event, :turn_failed, %{reason: "the model refused to continue"}}]}
+        {handle, [{:ended, :failed, %{reason: "the model refused to continue"}}]}
 
       reason ->
         {handle,
          [
-           {:event, :turn_done,
+           {:ended, :completed,
             %{
               stop_reason: reason || "end_turn",
               context_tokens: handle.context_tokens,

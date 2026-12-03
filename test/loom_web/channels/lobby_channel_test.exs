@@ -103,7 +103,7 @@ defmodule LoomWeb.LobbyChannelTest do
     assert_push "session", %{id: ^id, status: :starting, title: "hello"}
 
     [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
-    send(pid, {:stub, [{:event, :turn_done, %{}}]})
+    send(pid, {:stub, [{:ended, :completed, %{}}]})
     assert_push "session", %{id: ^id, status: :idle, turns: 1}
   end
 

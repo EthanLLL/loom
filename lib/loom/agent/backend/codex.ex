@@ -351,7 +351,7 @@ defmodule Loom.Agent.Backend.Codex do
   # this thread; `stale?` makes the next turn reattach first.
   def decode(%{thread_id: thread_id} = handle, {:codex_down, thread_id}) do
     {:ok, %{handle | turn_id: nil, stale?: true},
-     [{:event, :turn_failed, %{reason: "the codex app-server restarted mid-turn"}}]}
+     [{:ended, :failed, %{reason: "the codex app-server restarted mid-turn"}}]}
   end
 
   # Restarted on purpose, with no turn running (`Server.reload/0`): nothing to
@@ -365,7 +365,7 @@ defmodule Loom.Agent.Backend.Codex do
   defp translate(handle, "turn/started", params) do
     turn_id = get_in(params, ["turn", "id"])
 
-    {%{handle | turn_id: turn_id}, [{:event, :status, %{status: :running, backend_ref: turn_id}}]}
+    {%{handle | turn_id: turn_id}, [{:started, %{backend_ref: turn_id}}]}
   end
 
   defp translate(handle, "turn/completed", params) do
@@ -378,10 +378,10 @@ defmodule Loom.Agent.Backend.Codex do
         {%{handle | aborted?: false}, []}
 
       status == "failed" ->
-        {handle, [{:event, :turn_failed, %{reason: turn_error(params)}}]}
+        {handle, [{:ended, :failed, %{reason: turn_error(params)}}]}
 
       true ->
-        {handle, [{:event, :turn_done, done_payload(handle)}]}
+        {handle, [{:ended, :completed, done_payload(handle)}]}
     end
   end
 
@@ -458,7 +458,7 @@ defmodule Loom.Agent.Backend.Codex do
   # Not about a turn, so no `turn/completed` will say it.
   defp translate(handle, "error", params) do
     reason = get_in(params, ["error", "message"]) || params["message"] || inspect(params)
-    {handle, [{:event, :turn_failed, %{reason: reason}}]}
+    {handle, [{:ended, :failed, %{reason: reason}}]}
   end
 
   defp translate(handle, method, params) when method in ["warning", "guardianWarning"] do

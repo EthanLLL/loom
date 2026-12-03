@@ -31,7 +31,15 @@ defmodule Loom.Agent.Backend.KiroTest do
     {handle, out}
   end
 
-  defp events(out), do: for({:event, kind, payload} <- out, do: {kind, payload})
+  # Content events as `{kind, payload}`; the turn's `:started` and `:ended` as they come.
+  defp events(out) do
+    for item <- out, not match?({:delta, _}, item) do
+      case item do
+        {:event, kind, payload} -> {kind, payload}
+        lifecycle -> lifecycle
+      end
+    end
+  end
 
   defp update(update, sid \\ @sid) do
     %{
@@ -90,7 +98,7 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert handle.requests == %{2 => :new}
 
       {handle, out} = feed(handle, reply(2, %{"sessionId" => "sess_new"}))
-      assert [{:status, %{status: :running, backend_ref: "sess_new"}}] = events(out)
+      assert [{:started, %{backend_ref: "sess_new"}}] = events(out)
       assert handle.phase == :ready
       # 3 is session/set_mode: the session's own agent.
       assert handle.requests[3] == :set_mode
@@ -118,7 +126,7 @@ defmodule Loom.Agent.Backend.KiroTest do
           reply(2, %{"modes" => %{}, "_meta" => %{"contextUsage" => %{"usagePercentage" => 4.0}}})
         )
 
-      assert [{:status, %{status: :running}}] = events(out)
+      assert [{:started, _}] = events(out)
       assert handle.prompt_id == 4
       assert handle.context_tokens == 40_000
     end
@@ -299,7 +307,10 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert [{:thinking, %{text: "hmm", block_id: thinking}}] = events(out)
 
       {_handle, out} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
-      assert [{:assistant_text, %{text: "Answer", block_id: text}}, {:turn_done, _}] = events(out)
+
+      assert [{:assistant_text, %{text: "Answer", block_id: text}}, {:ended, :completed, _}] =
+               events(out)
+
       refute thinking == text
     end
 
@@ -309,7 +320,7 @@ defmodule Loom.Agent.Backend.KiroTest do
 
       assert [{:assistant_text, %{text: "one"}}] = events(out)
       {_handle, out} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
-      assert [{:assistant_text, %{text: "two"}}, {:turn_done, _}] = events(out)
+      assert [{:assistant_text, %{text: "two"}}, {:ended, :completed, _}] = events(out)
     end
 
     test "a finished tool reports its output" do
@@ -395,7 +406,7 @@ defmodule Loom.Agent.Backend.KiroTest do
       handle = %{handle | port: :fake_port}
 
       {handle, out} = feed(handle, message_chunk("hi"))
-      assert [{:status, %{status: :running, backend_ref: @sid}}] = events(out)
+      assert [{:started, %{backend_ref: @sid}}] = events(out)
 
       {_handle, out} = feed(handle, message_chunk(" there"))
       assert events(out) == []
@@ -403,7 +414,7 @@ defmodule Loom.Agent.Backend.KiroTest do
 
     test "a turn the engine said nothing during is still announced before it ends" do
       {_handle, out} = feed(ready(%{announced?: false}), reply(7, %{"success" => true}))
-      assert [{:status, %{status: :running}}, {:turn_done, _}] = events(out)
+      assert [{:started, _}, {:ended, :completed, _}] = events(out)
     end
   end
 
@@ -416,7 +427,7 @@ defmodule Loom.Agent.Backend.KiroTest do
 
       assert [
                {:assistant_text, %{text: "done"}},
-               {:turn_done,
+               {:ended, :completed,
                 %{stop_reason: "end_turn", context_tokens: 40_000, context_window: 1_000_000}}
              ] = events(out)
 
@@ -431,7 +442,7 @@ defmodule Loom.Agent.Backend.KiroTest do
           "error" => %{"code" => -32603, "message" => "Internal error", "data" => "throttled"}
         })
 
-      assert [{:turn_failed, %{reason: "Internal error: throttled"}}] = events(out)
+      assert [{:ended, :failed, %{reason: "Internal error: throttled"}}] = events(out)
     end
 
     test "interrupted before the engine said a word, the cancelled reply does not restart it" do
@@ -489,7 +500,10 @@ defmodule Loom.Agent.Backend.KiroTest do
           }
         })
 
-      assert [{:turn_failed, %{reason: "The usage limit has been reached. (MonthlyLimitError)"}}] =
+      assert [
+               {:ended, :failed,
+                %{reason: "The usage limit has been reached. (MonthlyLimitError)"}}
+             ] =
                events(out)
     end
 
@@ -509,7 +523,7 @@ defmodule Loom.Agent.Backend.KiroTest do
       {:ok, handle, out} = Kiro.decode(handle, {:kiro_timer, :fake_port, :compaction, 7})
 
       assert [
-               {:turn_failed,
+               {:ended, :failed,
                 %{reason: "kiro could not compact the conversation: context window overflowed"}}
              ] =
                events(out)
@@ -544,7 +558,7 @@ defmodule Loom.Agent.Backend.KiroTest do
 
       assert [{:compacted, %{}}] = events(out)
       {_handle, out} = feed(handle, reply(7, %{"success" => true}))
-      assert [{:turn_done, _}] = events(out)
+      assert [{:ended, :completed, _}] = events(out)
     end
   end
 
@@ -585,7 +599,7 @@ defmodule Loom.Agent.Backend.KiroTest do
 
       assert handle.steers == []
       {_handle, out} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
-      assert [{:turn_done, _}] = events(out)
+      assert [{:ended, :completed, _}] = events(out)
     end
 
     test "one the turn ended without becomes the next prompt" do
@@ -620,7 +634,7 @@ defmodule Loom.Agent.Backend.KiroTest do
       {handle, _out} = feed(ready(), message_chunk("partial"))
       {:ok, handle, out} = Kiro.decode(handle, {:fake_port, {:exit_status, 1}})
 
-      assert [{:assistant_text, %{text: "partial"}}, {:turn_failed, %{reason: reason}}] =
+      assert [{:assistant_text, %{text: "partial"}}, {:ended, :failed, %{reason: reason}}] =
                events(out)
 
       assert reason =~ "status 1"

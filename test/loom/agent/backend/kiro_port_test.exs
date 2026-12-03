@@ -101,10 +101,18 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     end
   end
 
-  defp events(out), do: for({:event, kind, payload} <- out, do: {kind, payload})
+  # Content events as `{kind, payload}`; the turn's `:started` and `:ended` as they come.
+  defp events(out) do
+    for item <- out, not match?({:delta, _}, item) do
+      case item do
+        {:event, kind, payload} -> {kind, payload}
+        lifecycle -> lifecycle
+      end
+    end
+  end
 
   defp ended?(out),
-    do: Enum.any?(events(out), fn {kind, _} -> kind in [:turn_done, :turn_failed] end)
+    do: Enum.any?(out, &match?({:ended, _, _}, &1))
 
   test "a turn from spawn to end, answering the engine on the way", %{tmp_dir: dir} do
     log =
@@ -154,11 +162,11 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     {handle, out} = pump(handle, fn _h, out -> ended?(out) end)
 
     assert [
-             {:status, %{status: :running, backend_ref: "sess_fake"}},
+             {:started, %{backend_ref: "sess_fake"}},
              {:assistant_text, %{text: "Hello"}},
              {:tool_use, %{id: "t1", name: "shell", input: %{"command" => "ls"}}},
              {:tool_result, %{id: "t1", status: :ok, output: "a b\n"}},
-             {:turn_done, %{stop_reason: "end_turn"}}
+             {:ended, :completed, %{stop_reason: "end_turn"}}
            ] = events(out)
 
     assert Kiro.persist(handle).kiro_session_id == "sess_fake"
@@ -207,7 +215,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     {handle, out} =
       pump(handle, fn _h, out -> Enum.any?(out, &match?({:delta, %{type: :text}}, &1)) end)
 
-    assert [{:status, %{status: :running}}] = events(out)
+    assert [{:started, _}] = events(out)
 
     {:ok, handle} = Kiro.interrupt(handle)
     {handle, out} = pump(handle, fn h, _out -> h.prompt_id == nil end)
@@ -242,7 +250,7 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     {:ok, handle} = Kiro.run_turn(handle, "still there?")
     {handle, out} = pump(handle, fn _h, out -> ended?(out) end)
 
-    assert {:turn_done, _} = List.last(events(out))
+    assert {:ended, :completed, _} = List.last(events(out))
     assert Kiro.persist(handle).kiro_session_id == "sess_new"
 
     [_init, load, new, _mode, prompt] = sent(log)
@@ -271,9 +279,9 @@ defmodule Loom.Agent.Backend.KiroPortTest do
     {handle, out} = pump(handle, fn _h, out -> ended?(out) end)
 
     assert [
-             {:status, %{status: :running}},
+             {:started, _},
              {:assistant_text, %{text: "half an ans"}},
-             {:turn_failed, %{reason: reason}}
+             {:ended, :failed, %{reason: reason}}
            ] = events(out)
 
     assert reason =~ "status 3"

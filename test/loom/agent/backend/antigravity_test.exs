@@ -37,7 +37,15 @@ defmodule Loom.Agent.Backend.AntigravityTest do
     {handle, out}
   end
 
-  defp events(out), do: for({:event, kind, payload} <- out, do: {kind, payload})
+  # Content events as `{kind, payload}`; the turn's `:started` and `:ended` as they come.
+  defp events(out) do
+    for item <- out, not match?({:delta, _}, item) do
+      case item do
+        {:event, kind, payload} -> {kind, payload}
+        lifecycle -> lifecycle
+      end
+    end
+  end
 
   defp update(update, sid \\ @sid) do
     %{
@@ -130,7 +138,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
       assert handle.phase == :ready
       assert handle.prompt_id == 3
       assert handle.pending == nil
-      assert [{:status, %{status: :running, backend_ref: @sid}}] = events(out)
+      assert [{:started, %{backend_ref: @sid}}] = events(out)
     end
 
     test "a resume that fails opens a new conversation" do
@@ -160,7 +168,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
         })
 
       assert [
-               {:turn_failed,
+               {:ended, :failed,
                 %{reason: "antigravity session/new failed: Authentication required"}}
              ] =
                events(out)
@@ -267,7 +275,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
       {_handle, out} = feed(handle, reply(7, %{"stopReason" => "end_turn"}))
 
       assert [
-               {:turn_done,
+               {:ended, :completed,
                 %{stop_reason: "end_turn", context_tokens: 9512, context_window: 1_048_576}}
              ] =
                events(out)
@@ -298,7 +306,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
       assert handle.prompt_id == 8
 
       {_handle, out} = feed(handle, reply(8, %{"stopReason" => "end_turn"}))
-      assert [{:turn_done, _}] = events(out)
+      assert [{:ended, :completed, _}] = events(out)
     end
 
     test "typed while booting, it goes out with the prompt" do
@@ -336,7 +344,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
           "error" => %{"code" => -32603, "message" => "quota exhausted"}
         })
 
-      assert [{:turn_failed, %{reason: "quota exhausted"}}] = events(out)
+      assert [{:ended, :failed, %{reason: "quota exhausted"}}] = events(out)
     end
 
     test "agy exiting under a turn fails it" do
@@ -345,7 +353,7 @@ defmodule Loom.Agent.Backend.AntigravityTest do
           {:ok, handle, out} -> {handle, out}
         end
 
-      assert [{:turn_failed, %{reason: "agy exited with status 2 before finishing the turn"}}] =
+      assert [{:ended, :failed, %{reason: "agy exited with status 2 before finishing the turn"}}] =
                events(out)
 
       assert handle.port == nil

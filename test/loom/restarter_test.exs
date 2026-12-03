@@ -53,7 +53,7 @@ defmodule Loom.RestarterTest do
 
   defp finish_turn(id) do
     [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
-    send(pid, {:stub, [{:event, :turn_done, %{}}]})
+    send(pid, {:stub, [{:ended, :completed, %{}}]})
   end
 
   test "with every session idle it stops right away", %{server: server} do

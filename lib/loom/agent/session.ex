@@ -731,11 +731,11 @@ defmodule Loom.Agent.Session do
     %{state | delta_seq: delta_seq}
   end
 
-  defp apply_out(state, {:event, :status, %{status: :running}}) do
+  defp apply_out(state, {:started, _payload}) do
     set_status(state, :running)
   end
 
-  defp apply_out(state, {:event, :turn_done, payload}) do
+  defp apply_out(state, {:ended, :completed, payload}) do
     state
     |> record_usage(payload)
     |> collect_outputs()
@@ -743,7 +743,7 @@ defmodule Loom.Agent.Session do
     |> finish_turn()
   end
 
-  defp apply_out(state, {:event, :turn_failed, payload}) do
+  defp apply_out(state, {:ended, :failed, payload}) do
     state
     |> collect_outputs()
     |> emit(:error, %{message: failure_message(payload)})

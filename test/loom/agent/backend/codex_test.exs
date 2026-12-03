@@ -37,7 +37,16 @@ defmodule Loom.Agent.Backend.CodexTest do
     {handle, out}
   end
 
-  defp events(out), do: for({:event, kind, payload} <- out, do: {kind, payload})
+  # Content events as `{kind, payload}`; the turn's `:started` and `:ended` as they come.
+  defp events(out) do
+    for item <- out, not match?({:delta, _}, item) do
+      case item do
+        {:event, kind, payload} -> {kind, payload}
+        lifecycle -> lifecycle
+      end
+    end
+  end
+
   defp deltas(out), do: for({:delta, delta} <- out, do: delta)
 
   describe "routing" do
@@ -71,7 +80,7 @@ defmodule Loom.Agent.Backend.CodexTest do
         })
 
       assert handle.turn_id == @turn
-      assert [{:status, %{status: :running, backend_ref: @turn}}] = events(out)
+      assert [{:started, %{backend_ref: @turn}}] = events(out)
     end
 
     test "context comes from `last`, not the turn's running `total`" do
@@ -105,7 +114,9 @@ defmodule Loom.Agent.Backend.CodexTest do
           "turn" => %{"id" => @turn, "status" => "completed"}
         })
 
-      assert [{:turn_done, %{context_tokens: 15_522, context_window: 258_400}}] = events(out)
+      assert [{:ended, :completed, %{context_tokens: 15_522, context_window: 258_400}}] =
+               events(out)
+
       # Cleared, so a later interrupt cannot address a turn that is over.
       assert handle.turn_id == nil
     end
@@ -131,7 +142,7 @@ defmodule Loom.Agent.Backend.CodexTest do
           "turn" => %{"id" => @turn, "status" => "failed", "error" => %{"message" => "no quota"}}
         })
 
-      assert [{:turn_failed, %{reason: "no quota"}}] = events(out)
+      assert [{:ended, :failed, %{reason: "no quota"}}] = events(out)
     end
 
     # Captured on 0.162.1 against a provider answering every request with 503,
@@ -166,7 +177,7 @@ defmodule Loom.Agent.Backend.CodexTest do
 
     test "an error outside a turn is still reported" do
       {_handle, out} = feed(handle(), "error", %{"error" => %{"message" => "stream closed"}})
-      assert [{:turn_failed, %{reason: "stream closed"}}] = events(out)
+      assert [{:ended, :failed, %{reason: "stream closed"}}] = events(out)
     end
 
     test "compaction is reported, not implemented" do
@@ -429,7 +440,7 @@ defmodule Loom.Agent.Backend.CodexTest do
       # Without this the session waits forever for a turn nobody is running.
       assert {:ok, handle, out} = Codex.decode(handle(), {:codex_down, @thread})
 
-      assert [{:event, :turn_failed, %{reason: reason}}] = out
+      assert [{:ended, :failed, %{reason: reason}}] = out
       assert reason =~ "restarted"
       assert handle.turn_id == nil
       # The next turn has to resume first: the new app-server has never heard of

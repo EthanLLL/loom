@@ -131,7 +131,7 @@ defmodule Loom.Agent.RestoreTest do
       Agent.submit(id, "remember this")
       BackendStub.await_turn()
       [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
-      send(pid, {:stub, [{:event, :turn_done, %{context_tokens: 9_000}}]})
+      send(pid, {:stub, [{:ended, :completed, %{context_tokens: 9_000}}]})
       assert_eventually(fn -> Agent.info(id).status == :idle end)
 
       stop_and_wait(id)

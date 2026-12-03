@@ -61,7 +61,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
         message ->
           case ClaudeCode.decode(handle, message) do
             {:ok, handle, out} ->
-              refute Enum.any?(out, &match?({:event, :turn_failed, _}, &1)), inspect(out)
+              refute Enum.any?(out, &match?({:ended, :failed, _}, &1)), inspect(out)
               pump(handle, done?, deadline)
 
             :ignore ->
@@ -73,7 +73,15 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
     end
   end
 
-  defp events(out), do: for({:event, kind, payload} <- out, do: {kind, payload})
+  # Content events as `{kind, payload}`; the turn's `:started` and `:ended` as they come.
+  defp events(out) do
+    for item <- out, not match?({:delta, _}, item) do
+      case item do
+        {:event, kind, payload} -> {kind, payload}
+        lifecycle -> lifecycle
+      end
+    end
+  end
 
   defp ids(items) do
     Enum.flat_map(items, fn
@@ -101,7 +109,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
         ])
 
       assert handle.session_id == @session_id
-      assert [{:status, %{status: :running, backend_ref: @session_id}}] = events(out)
+      assert [{:started, %{backend_ref: @session_id}}] = events(out)
     end
   end
 
@@ -407,7 +415,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
 
       assert [
                {:compacted, %{trigger: "manual", pre_tokens: 15_723, post_tokens: 1257}},
-               {:turn_done, %{context_tokens: 1257}}
+               {:ended, :completed, %{context_tokens: 1257}}
              ] = events(out)
 
       assert handle.context_tokens == 1257
@@ -455,7 +463,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
           %{"type" => "result", "subtype" => "error_during_execution", "usage" => %{}}
         ])
 
-      assert [{:turn_failed, _}] = events(out)
+      assert [{:ended, :failed, _}] = events(out)
     end
 
     # Recorded from `claude` 2.1.300 against a stand-in Bedrock that answers
@@ -510,7 +518,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
       {_handle, out} = feed(handle(), Enum.drop(@gave_up, 2))
 
       assert [
-               {:turn_failed,
+               {:ended, :failed,
                 %{reason: "API Error: 503 Bedrock" <> _, terminal_reason: "api_error"}}
              ] =
                events(out)
@@ -572,7 +580,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
 
       {_handle, out} = feed(handle(), lines)
 
-      assert [{:turn_done, payload}] = events(out)
+      assert [{:ended, :completed, payload}] = events(out)
       assert payload.context_tokens == 2 + 31_711 + 141
       refute payload.context_tokens == 10 + 135_674 + 21_740
       assert payload.context_window == 1_000_000
@@ -581,7 +589,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
     test "success reports the stop reason and keeps the process warm" do
       {handle, out} = feed(handle(), [@result])
 
-      assert [{:turn_done, payload}] = events(out)
+      assert [{:ended, :completed, payload}] = events(out)
       assert payload.stop_reason == "end_turn"
       # Cost is deliberately not reported: Codex has no USD figure at all, and a
       # number that exists on one backend and not the other is worse than none.
@@ -600,7 +608,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
           }
         ])
 
-      assert [{:turn_failed, %{reason: "error_during_execution"}}] = events(out)
+      assert [{:ended, :failed, %{reason: "error_during_execution"}}] = events(out)
     end
   end
 
@@ -619,7 +627,7 @@ defmodule Loom.Agent.Backend.ClaudeCodeTest do
       # Otherwise the session sits in :running forever with nothing to explain
       # it — the failure mode that makes a background agent look hung.
       assert {:ok, _handle, out} = ClaudeCode.decode(handle(), {:fake_port, {:exit_status, 1}})
-      assert [{:event, :turn_failed, %{reason: reason}}] = out
+      assert [{:ended, :failed, %{reason: reason}}] = out
       assert reason =~ "status 1"
     end
 
