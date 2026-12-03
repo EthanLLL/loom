@@ -4,7 +4,6 @@ import type { AgentInfo, OutputFile } from "./api"
 import { itemForPath, type CanvasItem } from "./canvasItems"
 import { ChatContext, type ChatScope } from "./chat/context"
 import { OutputLink as OutputLinkButton } from "./chat/Files"
-import { QueuePanel } from "./chat/QueuePanel"
 import { Timeline } from "./chat/Timeline"
 import { OutputLink } from "./outputLink"
 import { native } from "./native"
@@ -44,7 +43,7 @@ type Props = {
 }
 
 /**
- * One conversation: its bar, the transcript, anything queued, and the box to
+ * One conversation: its bar, the transcript, and the box to
  * write in. The parts live in `chat/`; this holds the session's state — the
  * transcript from its channel and the attachments on their way — and hands
  * each part what it needs.
@@ -68,7 +67,7 @@ export function Chat({
   revealRef.current = onRevealFolder
   const revealFolder = useCallback((path: string) => revealRef.current(path), [])
 
-  const { transcript, joinError, submit, interrupt, dropQueued, rename, seen, loadEarlier, fillGap, reach } = useAgent(
+  const { transcript, joinError, submit, interrupt, rename, seen, loadEarlier, fillGap, reach } = useAgent(
     session.id,
     (event) => {
       if (event.kind === "output_files") {
@@ -169,14 +168,6 @@ export function Chat({
             target={target}
           />
         </OutputLink.Provider>
-
-        {transcript.queue.length > 0 && (
-          <QueuePanel
-            messages={transcript.queue}
-            interrupted={transcript.status === "interrupted"}
-            onDrop={dropQueued}
-          />
-        )}
 
         {composer(parts)}
       </div>

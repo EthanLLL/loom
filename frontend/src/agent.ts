@@ -96,9 +96,6 @@ export type Transcript = {
   contextTokens: number
   contextWindow: number | null
   turns: number
-  // The parked messages themselves, so an interrupted session can show what is
-  // waiting and offer to drop a line that no longer applies.
-  queue: string[]
 }
 
 export const emptyTranscript: Transcript = {
@@ -115,7 +112,6 @@ export const emptyTranscript: Transcript = {
   contextTokens: 0,
   contextWindow: null,
   turns: 0,
-  queue: [],
 }
 
 /**
@@ -142,7 +138,6 @@ export function applySnapshot(
     contextWindow: snapshot.meta.context_window ?? null,
     usage: snapshot.meta.usage ?? null,
     turns: snapshot.meta.turns ?? 0,
-    queue: snapshot.meta.queue ?? [],
     // On a rejoin what is held decides: pages fetched since may reach further
     // back than the server's own window.
     truncatedBefore: previous?.events.length ? previous.truncatedBefore : snapshot.truncated_before,
@@ -179,7 +174,6 @@ export function applyEvent(t: Transcript, event: AgentEvent): Transcript {
         ? t.pending.filter((m) => m.clientMsgId !== clientMsgId)
         : t.pending,
     status: statusAfter(t.status, event),
-    queue: queueAfter(t.queue, event),
     usage: (p.usage as AgentUsage | undefined) ?? t.usage,
     contextTokens: (p.context_tokens as number | undefined) ?? t.contextTokens,
     contextWindow: (p.context_window as number | undefined) ?? t.contextWindow,
@@ -193,24 +187,6 @@ function statusAfter(current: AgentStatus, event: AgentEvent): AgentStatus {
   // Every status the server sends now is a resting state, so unlike the old
   // protocol there is nothing to filter out.
   return next
-}
-
-/**
- * The queue only ever changes by server decree.
- *
- * It is not derived from counting `user` events, because the two disagree
- * constantly: a message typed mid-turn is usually handed straight to the
- * running turn and never queued at all, while a refused steer, an interrupt, a
- * drop and a drain each move the queue differently. The server sends the list
- * and that list wins.
- */
-function queueAfter(current: string[], event: AgentEvent): string[] {
-  if (event.kind === "queue") {
-    return (event.payload.messages as string[] | undefined) ?? current
-  }
-  // A turn starting means the queue went out with it.
-  if (event.kind === "status" && event.payload.status === "starting") return []
-  return current
 }
 
 /** A page of history: events oldest first, and whether there are more past it. */
@@ -392,7 +368,8 @@ export type TimelineItem =
       // When the server took it, ms since the epoch. Absent while it is still
       // our own optimistic bubble.
       at?: number
-      queued: boolean
+      // Why the backend refused it, if it did: it never reached the model.
+      undelivered: string | null
       pending: boolean
     }
   | { key: string; kind: "assistant"; text: string; streaming: boolean }
@@ -443,6 +420,11 @@ export function buildTimeline(t: Transcript): TimelineItem[] {
   // tool_use id → index in `items`, so its result can be attached to the card
   // rather than floating as a separate bubble.
   const toolIndex = new Map<string, number>()
+  // A refusal arrives after its message, naming it by seq.
+  const undelivered = new Map<number, string>()
+  for (const { kind, payload } of t.events) {
+    if (kind === "undelivered") undelivered.set(Number(payload.seq), String(payload.message ?? ""))
+  }
 
   let gapShown = false
   for (const event of t.events) {
@@ -462,7 +444,7 @@ export function buildTimeline(t: Transcript): TimelineItem[] {
           files: (p.files as AgentFile[] | undefined) ?? [],
           origin: p.origin as string | undefined,
           at: event.at,
-          queued: p.status === "queued",
+          undelivered: undelivered.get(event.seq) ?? null,
           pending: false,
         })
         break
@@ -592,35 +574,26 @@ export function buildTimeline(t: Transcript): TimelineItem[] {
       case "renamed":
         break
 
-      case "queue":
-        // Queue depth is header state, not a transcript entry.
-        break
-
       case "turn_done":
-        items.push({
-          key,
-          kind: "turn",
-          at: event.at,
-          contextTokens: Number(p.context_tokens ?? 0),
-          contextWindow: (p.context_window as number | null) ?? null,
-        })
-        break
-
-      case "status": {
-        // Running states drive the header indicator, not the transcript. Only
-        // a stop is worth a line, because it explains why the output ends
-        // mid-thought — and the server says why it stopped.
-        if (p.status === "interrupted") {
+        // A stop, or a restart that cut the turn short, is worth a line: it
+        // explains why the output ends mid-thought.
+        if (p.reason === "interrupted") {
+          items.push({ key, kind: "notice", text: "stopped" })
+        } else if (p.reason === "restarted") {
+          items.push({ key, kind: "notice", text: "interrupted by a restart" })
+        } else {
           items.push({
             key,
-            kind: "notice",
-            text: String(p.message ?? "interrupted"),
+            kind: "turn",
+            at: event.at,
+            contextTokens: Number(p.context_tokens ?? 0),
+            contextWindow: (p.context_window as number | null) ?? null,
           })
         }
         break
-      }
 
-      // `usage` is a header number, not a transcript entry.
+      // `status` and `usage` are header state, and an `undelivered` marks its
+      // message above; none is a transcript entry.
       default:
         break
     }
@@ -652,7 +625,7 @@ export function buildTimeline(t: Transcript): TimelineItem[] {
       kind: "user",
       text: p.text,
       files: p.files,
-      queued: false,
+      undelivered: null,
       pending: true,
     })
   }

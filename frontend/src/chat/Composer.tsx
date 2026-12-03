@@ -44,7 +44,6 @@ export function Composer({
   profile,
   model,
   busy,
-  interrupted,
   attachments,
   onSubmit,
   onInterrupt,
@@ -54,7 +53,6 @@ export function Composer({
   profile: string | null
   model: string | null
   busy: boolean
-  interrupted: boolean
   attachments: Attachments
   onSubmit: (text: string) => void
   onInterrupt: () => void
@@ -126,11 +124,7 @@ export function Composer({
   // pressing send, with nothing typed, is a normal way to ask about it.
   const sendable = (text.trim() !== "" || attachments.ready.length > 0) && !attachments.uploading
 
-  const hint = busy
-    ? "Steer the agent mid-turn…"
-    : interrupted
-      ? "Stopped — type to continue"
-      : "Message the agent…"
+  const hint = busy ? "Steer the agent mid-turn…" : "Message the agent…"
 
   const send = () => {
     if (!sendable) return
@@ -321,11 +315,9 @@ export function Composer({
                 title={
                   attachments.uploading
                     ? "Uploading…"
-                    : interrupted
-                      ? "Continue"
-                      : busy
-                        ? "Send — it reaches the agent mid-turn"
-                        : "Send"
+                    : busy
+                      ? "Send — it reaches the agent mid-turn"
+                      : "Send"
                 }
               >
                 <HugeiconsIcon icon={ArrowUp02Icon} />

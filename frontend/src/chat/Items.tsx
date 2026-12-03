@@ -116,7 +116,11 @@ function ItemView({ item }: { item: TimelineItem }) {
 
 function UserMessage({ item }: { item: Extract<TimelineItem, { kind: "user" }> }) {
   const tags = [
-    item.queued && <Badge key="queued" variant="secondary">queued</Badge>,
+    item.undelivered !== null && (
+      <Badge key="undelivered" variant="destructive" title={item.undelivered}>
+        not delivered
+      </Badge>
+    ),
     item.origin === "phone" && <Badge key="phone" variant="secondary">phone</Badge>,
     item.origin === "cron" && (
       <Badge key="cron" variant="secondary">

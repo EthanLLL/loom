@@ -84,7 +84,6 @@ export function NativeMain() {
           // To the minute, which is all the list shows: a turn's every
           // message would otherwise redraw the app's whole list.
           active: Math.floor((s.last_active_at ?? s.created_at) / 60_000) * 60_000,
-          queued: s.queued,
           unread: s.unread === true,
         })),
         apps,

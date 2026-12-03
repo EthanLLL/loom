@@ -54,7 +54,7 @@ export function ChatHeader({
       />
 
       <div className="flex shrink-0 items-center gap-1.5">
-        <StatusBadge status={transcript.status} queued={transcript.queue.length} />
+        <StatusBadge status={transcript.status} />
         {transcript.contextTokens > 0 && (
           <Badge
             variant="outline"
@@ -183,16 +183,14 @@ const STATUS: Record<string, { label: string; dot: string }> = {
   idle: { label: "idle", dot: "bg-muted-foreground/50" },
   starting: { label: "starting…", dot: "bg-amber-500 animate-pulse" },
   running: { label: "working", dot: "bg-emerald-500 animate-pulse" },
-  interrupted: { label: "stopped", dot: "bg-destructive" },
 }
 
-function StatusBadge({ status, queued }: { status: string; queued: number }) {
+function StatusBadge({ status }: { status: string }) {
   const { label, dot } = STATUS[status] ?? { label: status, dot: "bg-muted-foreground/50" }
   return (
     <Badge variant="outline" className="gap-1.5 text-muted-foreground">
       <span className={"size-1.5 rounded-full " + dot} />
       {label}
-      {queued > 0 ? ` · ${queued} queued` : ""}
     </Badge>
   )
 }

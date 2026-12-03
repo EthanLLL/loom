@@ -317,8 +317,8 @@ export const WORKING = " text-muted-foreground shimmer"
 
 /**
  * One session: its backend's mark, at work or waiting to be read, its name, shimmering while its agent works (as the step under
- * way does in the conversation), anything queued, and how long ago it last
- * spoke; its menu at the end.
+ * way does in the conversation), and how long ago it last spoke; its menu at
+ * the end.
  */
 function SessionRow({
   session: s,
@@ -362,14 +362,6 @@ function SessionRow({
           <span className={"min-w-0 flex-1 truncate" + (working ? WORKING : "")} title={s.status}>
             {title}
           </span>
-          {s.queued > 0 && (
-            <span
-              className="rounded-full bg-sidebar-primary px-1.5 text-[0.625rem] leading-4 font-semibold text-sidebar-primary-foreground tabular-nums"
-              title="queued messages"
-            >
-              {s.queued}
-            </span>
-          )}
           <span
             className="text-xs text-muted-foreground tabular-nums pointer-coarse:text-[13px]"
             title={"last active " + new Date(lastActive(s)).toLocaleString()}

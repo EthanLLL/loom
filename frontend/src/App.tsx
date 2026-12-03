@@ -528,14 +528,13 @@ function App() {
                   onRename={rename}
                 />
               )}
-              composer={({ session, transcript, busy, attachments, send, interrupt }) => (
+              composer={({ session, busy, attachments, send, interrupt }) => (
                 <Composer
                   sessionId={session.id}
                   backend={session.backend}
                   profile={session.profile ?? null}
                   model={session.model ?? null}
                   busy={busy}
-                  interrupted={transcript.status === "interrupted"}
                   attachments={attachments}
                   onSubmit={send}
                   onInterrupt={interrupt}

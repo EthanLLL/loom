@@ -47,7 +47,6 @@ type Agent = {
   joinError: string | null
   submit: (text: string, files?: AgentFile[]) => void
   interrupt: () => void
-  dropQueued: (index: number) => void
   rename: (title: string) => void
   // The newest event this device has had on screen.
   seen: (seq: number) => void
@@ -215,14 +214,10 @@ export function useAgent(
       })
   }, [])
 
-  // Stopping parks the queue rather than draining it, so nothing is optimistic
-  // here: the server sends the resting state and the parked list.
+  // Only a request, so nothing is optimistic here: the turn ends when the
+  // backend says so, and that arrives as events.
   const interrupt = useCallback(() => {
     channelRef.current?.push("interrupt", {})
-  }, [])
-
-  const dropQueued = useCallback((index: number) => {
-    channelRef.current?.push("drop_queued", { index })
   }, [])
 
   // The newest event on screen; see `Loom.Agent.Session.seen/2`.
@@ -281,5 +276,5 @@ export function useAgent(
     [history],
   )
 
-  return { transcript, joinError, submit, interrupt, dropQueued, rename, seen, loadEarlier, fillGap, reach }
+  return { transcript, joinError, submit, interrupt, rename, seen, loadEarlier, fillGap, reach }
 }

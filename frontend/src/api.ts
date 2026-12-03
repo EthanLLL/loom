@@ -325,11 +325,8 @@ export type AgentBackend = "claude_code" | "codex" | "kiro" | "antigravity"
  * `starting` is the gap between asking the backend to begin and it saying
  * anything — a cold Claude Code process takes seconds to boot.
  * Without a state for it the UI looks hung.
- *
- * `interrupted` is not a transition but a resting state: the turn was stopped
- * and the queue is parked until the user types.
  */
-export type AgentStatus = "idle" | "starting" | "running" | "interrupted"
+export type AgentStatus = "idle" | "starting" | "running"
 
 export type AgentInfo = {
   id: string
@@ -350,10 +347,6 @@ export type AgentInfo = {
   // sidebar and what its age shows. Older servers do not send it.
   last_active_at?: number
   status: AgentStatus
-  queued: number
-  // The parked messages themselves, so an interrupted session can show what is
-  // waiting and let the user drop a line that no longer applies.
-  queue: string[]
   usage: AgentUsage | null
   // How big the conversation is now, from the backend's own last API call —
   // never the turn's cumulative token traffic, which is several times larger.
