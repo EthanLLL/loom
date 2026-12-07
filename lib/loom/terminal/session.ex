@@ -135,8 +135,10 @@ defmodule Loom.Terminal.Session do
 
     parent = self()
 
+    {path, args} = Loom.ChildEnv.command(shell, ["-l"])
+
     {:ok, pty} =
-      ExPTY.spawn(shell, ["-l"],
+      ExPTY.spawn(path, args,
         cols: cols,
         rows: rows,
         name: "xterm-256color",

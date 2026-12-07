@@ -261,15 +261,18 @@ defmodule Loom.Agent.Backend.Kiro do
   defp spawn_process(handle, work) do
     with {:ok, exe} <- executable(),
          :ok <- write_agent(handle) do
+      # Explicit, so a release that changes the default engine cannot
+      # silently switch this adapter onto one it was not written for.
+      {path, args} =
+        Loom.ChildEnv.command(exe, ["acp", "--agent-engine", "v3", "--auth-method", "cli"])
+
       port =
-        Port.open({:spawn_executable, exe}, [
+        Port.open({:spawn_executable, path}, [
           :binary,
           :exit_status,
           :use_stdio,
           :hide,
-          # Explicit, so a release that changes the default engine cannot
-          # silently switch this adapter onto one it was not written for.
-          args: ["acp", "--agent-engine", "v3", "--auth-method", "cli"],
+          args: args,
           cd: handle.cwd,
           env: Loom.ChildEnv.port_env(System.get_env())
         ])

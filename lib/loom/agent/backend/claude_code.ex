@@ -229,16 +229,21 @@ defmodule Loom.Agent.Backend.ClaudeCode do
   defp spawn_process(handle) do
     with {:ok, exe} <- executable(),
          {:ok, profile_args} <- profile_args(handle) do
+      {path, args} =
+        Loom.ChildEnv.command(
+          exe,
+          @base_args ++
+            profile_args ++
+            model_args(handle) ++ session_args(handle) ++ instruction_args(handle)
+        )
+
       port =
-        Port.open({:spawn_executable, exe}, [
+        Port.open({:spawn_executable, path}, [
           :binary,
           :exit_status,
           :use_stdio,
           :hide,
-          args:
-            @base_args ++
-              profile_args ++
-              model_args(handle) ++ session_args(handle) ++ instruction_args(handle),
+          args: args,
           cd: handle.cwd,
           env: Loom.ChildEnv.port_env()
         ])

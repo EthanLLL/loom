@@ -13,7 +13,16 @@ defmodule Loom.ChildEnv do
 
   So: loom's own variables are dropped, the release's directories are taken off
   `PATH`, and everything else passes through untouched.
+
+  Children also go first when the host runs out of memory: `command/2` starts
+  them under `choom`, so a session's CLI and everything it forks is killed
+  before loom, while loom's unit can protect loom itself.
   """
+
+  # The OOM score adjustment every child runs with: under memory pressure an
+  # agent CLI or a terminal shell is killed before loom, the tunnel or Caddy.
+  # Its session survives; the turn in flight ends as failed.
+  @oom_score_adj 500
 
   # Read by loom itself (config/runtime.exs and the release scripts); nothing a
   # child process needs.
@@ -56,6 +65,18 @@ defmodule Loom.ChildEnv do
     kept = map(env)
     unset = for {name, _} <- env, not Map.has_key?(kept, name), do: {name, nil}
     unset ++ Map.to_list(kept)
+  end
+
+  @doc """
+  The executable and arguments to spawn `exe args` with, wrapped in
+  `choom -n #{@oom_score_adj}` where util-linux has it (Linux). `choom`
+  execs `exe` in place, so the OS pid is the child's own.
+  """
+  def command(exe, args) do
+    case System.find_executable("choom") do
+      nil -> {exe, args}
+      choom -> {choom, ["-n", Integer.to_string(@oom_score_adj), "--", exe | args]}
+    end
   end
 
   defp loom_var?(name), do: name in @loom_vars or String.starts_with?(name, "RELEASE_")

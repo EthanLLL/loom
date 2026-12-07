@@ -223,13 +223,15 @@ defmodule Loom.Agent.Backend.Antigravity do
 
   defp spawn_process(handle, text) do
     with {:ok, exe} <- executable() do
+      {path, args} = Loom.ChildEnv.command(exe, ["acp", "--dangerously-skip-permissions"])
+
       port =
-        Port.open({:spawn_executable, exe}, [
+        Port.open({:spawn_executable, path}, [
           :binary,
           :exit_status,
           :use_stdio,
           :hide,
-          args: ["acp", "--dangerously-skip-permissions"],
+          args: args,
           cd: handle.cwd,
           env: Loom.ChildEnv.port_env(System.get_env())
         ])

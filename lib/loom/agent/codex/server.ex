@@ -214,14 +214,16 @@ defmodule Loom.Agent.Codex.Server do
       nil ->
         {:error, "not found on PATH"}
 
-      path ->
+      found ->
+        {path, args} = Loom.ChildEnv.command(found, ["app-server"])
+
         {:ok,
          Port.open({:spawn_executable, path}, [
            :binary,
            :exit_status,
            :use_stdio,
            :hide,
-           args: ["app-server"],
+           args: args,
            env: Loom.ChildEnv.port_env()
          ])}
     end

@@ -46,6 +46,26 @@ IO.puts(ev |> Enum.filter(&(&1.kind == :assistant_text)) |> List.last() |> then(
 - `Loom.Agent.delete_session(id)` discards one and its history; only when the
   user asks.
 
+## Memory budget
+
+Every running session is its own backend process on this host, and a host
+that runs out of memory starts killing processes: Caddy and the apps, the
+tunnel's connection, sessions mid-task. Before starting several, read
+`free -m` and budget against "available", keeping about 1 GB for Loom and
+the system. Measured peaks for one session on a small task:
+
+| backend | per session |
+|---|---|
+| `:claude_code` | ~400 MB (the CLI ~250 MB, plus its MCP servers) |
+| `:kiro` | ~500 MB |
+| `:antigravity` | ~270 MB, plus ~35× the size of every audio or image file it reads, kept until the session ends |
+| `:codex` | ~100 MB (one app-server shared by all Codex sessions) |
+
+Files read into an agy session add up: 98 wav clips (41 MB) take one session
+towards 1.6 GB. Hand each session fewer files, or compressed ones (m4a, mp3,
+jpg; the model bills audio by duration, not bytes), and start no more at
+once than the budget allows; start the rest as earlier ones finish.
+
 ## Not for apps
 
 This is for an agent splitting its work across sessions. An app that wants

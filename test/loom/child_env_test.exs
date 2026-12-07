@@ -40,4 +40,20 @@ defmodule Loom.ChildEnvTest do
     assert {~c"LOOM_PASSWORD", false} in env
     assert {~c"HOME", ~c"/home/u"} in env
   end
+
+  test "a spawned child is killed before loom under memory pressure" do
+    if System.find_executable("choom") do
+      {exe, args} = ChildEnv.command("sh", ["-c", "echo $(cat /proc/self/oom_score_adj) $$"])
+      port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, args: args])
+      {:os_pid, os_pid} = Port.info(port, :os_pid)
+
+      assert_receive {^port, {:data, out}}
+      assert [adj, pid] = String.split(out)
+      assert String.to_integer(adj) >= 500
+      # choom execs in place, so the port's pid is the child's own
+      assert String.to_integer(pid) == os_pid
+    else
+      assert ChildEnv.command("sh", ["-c", "true"]) == {"sh", ["-c", "true"]}
+    end
+  end
 end
