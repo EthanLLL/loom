@@ -182,7 +182,7 @@ defmodule Loom.Agent do
         do: send(pid, :reload_backend)
 
     Loom.Agent.Codex.Server.reload()
-    Task.start(&Loom.Agent.Models.refresh/0)
+    Loom.Agent.Models.refetch()
     :ok
   end
 

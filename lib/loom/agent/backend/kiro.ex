@@ -104,16 +104,11 @@ defmodule Loom.Agent.Backend.Kiro do
   @default_window 1_000_000
 
   @impl Backend
-  # A new session starts on `LOOM_KIRO_MODEL` if set (any id of `models/0`),
-  # else on Kiro's `auto`; the composer can switch it either way.
-  def start(loom_id, meta) do
-    meta =
-      if Backend.meta_get(meta, :model), do: meta, else: Map.put(meta, :model, default_model())
+  def start(loom_id, meta), do: {:ok, new(loom_id, nil, meta)}
 
-    {:ok, new(loom_id, nil, meta)}
-  end
-
-  defp default_model, do: Application.get_env(:loom, Loom.Agent, [])[:kiro_model]
+  # Put first in the list, so new sessions start on it: v3 has no setting of
+  # its own that does this (it ignores `chat.defaultModel`, measured).
+  defp first_model, do: Application.get_env(:loom, Loom.Agent, [])[:kiro_model]
 
   @impl Backend
   def resume(loom_id, meta) do
@@ -239,11 +234,13 @@ defmodule Loom.Agent.Backend.Kiro do
     with {:ok, exe} <- executable(),
          {out, 0} <- run_list_models(exe),
          {:ok, %{"models" => list} = listed} when is_list(list) <- Jason.decode(out) do
-      default = listed["default_model"] || "auto"
-
-      for %{"model_id" => id} = m <- list, is_binary(id) do
-        %{id: id, label: m["model_name"] || id, default: id == default}
-      end
+      for(
+        %{"model_id" => id} = m <- list,
+        is_binary(id),
+        do: %{id: id, label: m["model_name"] || id}
+      )
+      |> Backend.first(listed["default_model"])
+      |> Backend.first(first_model())
     else
       other ->
         Logger.warning("Kiro: cannot list models: #{inspect(other) |> String.slice(0, 300)}")

@@ -159,7 +159,7 @@ defmodule Loom.BackendStub do
   @impl Loom.Agent.Backend
   def start(session_id, meta) do
     :ok = GenServer.call(__MODULE__, {:meta, meta})
-    {:ok, %{session_id: session_id, ref: "stub-#{session_id}", model: nil}}
+    {:ok, %{session_id: session_id, ref: "stub-#{session_id}", model: meta[:model]}}
   end
 
   @impl Loom.Agent.Backend
@@ -213,7 +213,7 @@ defmodule Loom.BackendStub do
 
   @impl Loom.Agent.Backend
   def models(_profile) do
-    [%{id: "big", label: "Big", default: true}, %{id: "small", label: "Small", default: false}]
+    [%{id: "big", label: "Big"}, %{id: "small", label: "Small"}]
   end
 
   @impl Loom.Agent.Backend

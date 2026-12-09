@@ -396,7 +396,8 @@ defmodule Loom.Agent.SessionTest do
     test "records it, says so in the transcript, and keeps it across a restart" do
       id = new_session()
       Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
-      assert Agent.info(id).model == nil
+      # A new session is named the first model its backend lists.
+      assert Agent.info(id).model == "big"
 
       assert :ok = Agent.set_model(id, "small")
 
@@ -415,7 +416,7 @@ defmodule Loom.Agent.SessionTest do
     test "a model the backend does not offer is refused" do
       id = new_session()
       assert {:error, _} = Agent.set_model(id, "gigantic")
-      assert Agent.info(id).model == nil
+      assert Agent.info(id).model == "big"
     end
   end
 

@@ -73,15 +73,11 @@ defmodule Loom.Agent.Backend.Antigravity do
   @protocol_version 1
 
   @impl Backend
-  # A new session starts on `LOOM_AGY_MODEL` if set, else on agy's default.
-  def start(loom_id, meta) do
-    meta =
-      if Backend.meta_get(meta, :model), do: meta, else: Map.put(meta, :model, default_model())
+  def start(loom_id, meta), do: {:ok, new(loom_id, nil, meta)}
 
-    {:ok, new(loom_id, nil, meta)}
-  end
-
-  defp default_model, do: Application.get_env(:loom, Loom.Agent, [])[:agy_model]
+  # Put first in the list, so new sessions start on it: over ACP agy ignores
+  # its own settings.json `model` (measured: a new session opens on the first).
+  defp first_model, do: Application.get_env(:loom, Loom.Agent, [])[:agy_model]
 
   @impl Backend
   def resume(loom_id, meta) do
@@ -195,9 +191,7 @@ defmodule Loom.Agent.Backend.Antigravity do
             id != "",
             do: {id, label}
 
-      default = default_model() || first_id(listed)
-
-      for {id, label} <- listed, do: %{id: id, label: label, default: id == default}
+      Backend.first(for({id, label} <- listed, do: %{id: id, label: label}), first_model())
     else
       other ->
         Logger.warning(
@@ -207,9 +201,6 @@ defmodule Loom.Agent.Backend.Antigravity do
         []
     end
   end
-
-  defp first_id([{id, _} | _]), do: id
-  defp first_id([]), do: nil
 
   defp run_models(exe) do
     System.cmd(exe, ["models"],

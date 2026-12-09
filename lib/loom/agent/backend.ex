@@ -221,15 +221,12 @@ defmodule Loom.Agent.Backend do
 
   @doc """
   The models a session of this kind on `profile` (nil for none) can be switched
-  to, the default first-class one marked. Not for Claude Code, whose list is
-  fixed in `Loom.Agent.Models`. May be slow (a CLI, a server
-  request): only `Loom.Agent.Models` asks, in the background, and everyone
-  else reads its copy.
+  to, in order: the first is what a new session starts on. May be slow (a CLI,
+  a server request): only `Loom.Agent.Models` asks, in the background, and
+  everyone else reads its copy.
   """
   @optional_callbacks models: 1
-  @callback models(profile :: String.t() | nil) :: [
-              %{id: String.t(), label: String.t(), default: boolean()}
-            ]
+  @callback models(profile :: String.t() | nil) :: [%{id: String.t(), label: String.t()}]
 
   @doc """
   Use `model` from the next turn on; nil goes back to the engine's default.
@@ -306,6 +303,16 @@ defmodule Loom.Agent.Backend do
   @spec label(kind, String.t() | nil) :: String.t()
   def label(kind, nil), do: label(kind)
   def label(kind, profile), do: "#{label(kind)} · #{profile}"
+
+  @doc "`models` with the one whose id is `id` moved to the front; unchanged if none is."
+  def first(models, nil), do: models
+
+  def first(models, id) do
+    case Enum.split_with(models, &(&1.id == id)) do
+      {[], _} -> models
+      {found, rest} -> found ++ rest
+    end
+  end
 
   @doc """
   Read one field out of a persisted header, by atom or string key.

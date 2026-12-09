@@ -33,11 +33,19 @@ defmodule Loom.Agent.Models do
   @doc "Fetch every list now and return once they are in."
   def refresh, do: GenServer.call(@name, :refresh, :infinity)
 
+  @doc """
+  Fetch every list again in the background, as `/reload` asks: a changed
+  setting or profile reaches the picker without waiting for the next tick.
+  Nothing when fetching is off (tests), like the ticks themselves.
+  """
+  def refetch, do: GenServer.cast(@name, :refetch)
+
   @impl true
   def init(opts) do
     # `waiting`: readers of keys never fetched, by key; `:all` for `refresh/0`.
-    state = %{lists: %{}, fetching: MapSet.new(), waiting: %{}}
-    if Keyword.get(opts, :enabled, true), do: send(self(), :tick)
+    enabled = Keyword.get(opts, :enabled, true)
+    state = %{lists: %{}, fetching: MapSet.new(), waiting: %{}, enabled: enabled}
+    if enabled, do: send(self(), :tick)
     {:ok, state}
   end
 
@@ -53,6 +61,10 @@ defmodule Loom.Agent.Models do
   def handle_call(:refresh, from, state) do
     {:noreply, state |> fetch(keys()) |> wait(:all, from)}
   end
+
+  @impl true
+  def handle_cast(:refetch, %{enabled: true} = state), do: {:noreply, fetch(state, keys())}
+  def handle_cast(:refetch, state), do: {:noreply, state}
 
   @impl true
   def handle_info(:tick, state) do

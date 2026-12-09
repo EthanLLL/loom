@@ -66,7 +66,11 @@ defmodule Loom.Agent.Backend.Codex do
   def start(_session_id, meta) do
     cwd = Backend.meta_get(meta, :codex_cwd) || default_cwd()
 
-    %{new(nil, Backend.meta_get(meta, :instructions), cwd) | profile: profile_of(meta)}
+    %{
+      new(nil, Backend.meta_get(meta, :instructions), cwd)
+      | profile: profile_of(meta),
+        model: Backend.meta_get(meta, :model)
+    }
     |> open_thread()
   end
 
@@ -297,8 +301,8 @@ defmodule Loom.Agent.Backend.Codex do
   @impl Backend
   def models(profile) when is_binary(profile) do
     case Profiles.codex(profile) do
-      {:ok, %{models: [default | _] = models}} ->
-        for id <- models, do: %{id: id, label: id, default: id == default}
+      {:ok, %{models: models}} ->
+        for id <- models, do: %{id: id, label: id}
 
       {:error, _} ->
         []
@@ -310,9 +314,12 @@ defmodule Loom.Agent.Backend.Codex do
   def models(nil) do
     case Server.request("model/list", %{}) do
       {:ok, %{"data" => models}} ->
-        for %{"id" => id} = m <- models,
-            m["hidden"] != true,
-            do: %{id: id, label: m["displayName"] || id, default: m["isDefault"] == true}
+        listed = for %{"id" => _} = m <- models, m["hidden"] != true, do: m
+
+        Backend.first(
+          for(m <- listed, do: %{id: m["id"], label: m["displayName"] || m["id"]}),
+          Enum.find_value(listed, &(&1["isDefault"] == true && &1["id"]))
+        )
 
       _ ->
         []

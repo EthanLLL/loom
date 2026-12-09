@@ -4,7 +4,7 @@ defmodule Loom.QuickAsk do
   and Shortcuts on the iPhone send it. Which backend and model that session
   gets is this Loom's setting, kept in `quick-ask.json` under
   `Loom.Agent.Store.home/0`; until it is set, Claude Code on Sonnet. A `nil`
-  model is the backend's own default.
+  model is the first one the backend lists.
   """
 
   alias Loom.Agent

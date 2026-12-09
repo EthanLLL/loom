@@ -357,7 +357,7 @@ function ModelPicker({
     }
   }, [backend, profile])
 
-  const current = options.find((o) => o.id === model) ?? options.find((o) => o.default)
+  const current = options.find((o) => o.id === model) ?? options[0]
   if (!current) return null
 
   return (

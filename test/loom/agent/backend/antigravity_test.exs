@@ -213,22 +213,28 @@ defmodule Loom.Agent.Backend.AntigravityTest do
       assert handle.opened_model == "gemini-4-neon-high"
     end
 
-    test "a new session starts on the configured model" do
+    @tag :tmp_dir
+    test "the list is agy's, in its order, with LOOM_AGY_MODEL moved first", %{tmp_dir: dir} do
       previous = Application.get_env(:loom, Loom.Agent, [])
       on_exit(fn -> Application.put_env(:loom, Loom.Agent, previous) end)
+
+      cli = Path.join(dir, "agy")
+      File.write!(cli, "#!/bin/sh\nprintf 'neon\\tNeon\\ncarbon\\tCarbon\\n'\n")
+      File.chmod!(cli, 0o755)
+      Application.put_env(:loom, Loom.Agent, Keyword.put(previous, :agy_cli, cli))
+
+      assert [%{id: "neon"}, %{id: "carbon"}] = Antigravity.models(nil)
 
       Application.put_env(
         :loom,
         Loom.Agent,
-        Keyword.put(previous, :agy_model, "gemini-4-carbon-low")
+        previous |> Keyword.put(:agy_cli, cli) |> Keyword.put(:agy_model, "carbon")
       )
 
-      assert {:ok, %{model: "gemini-4-carbon-low"}} = Antigravity.start("a_x", %{})
-
-      assert {:ok, %{model: "claude-opus-5-5-low"}} =
-               Antigravity.start("a_x", %{model: "claude-opus-5-5-low"})
-
-      assert {:ok, %{model: nil}} = Antigravity.resume("a_x", %{agy_session_id: "s"})
+      assert [%{id: "carbon", label: "Carbon"}, %{id: "neon"}] = Antigravity.models(nil)
+      # The session, not the backend, names the model a new one starts on.
+      assert {:ok, %{model: nil}} = Antigravity.start("a_x", %{})
+      assert {:ok, %{model: "neon"}} = Antigravity.start("a_x", %{model: "neon"})
     end
   end
 

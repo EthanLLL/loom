@@ -275,8 +275,19 @@ defmodule Loom.Agent.Session do
       codex_profile: Keyword.get(opts, :profile),
       kiro_cwd: Keyword.get(opts, :cwd),
       agy_cwd: Keyword.get(opts, :cwd),
-      instructions: Instructions.for_session(id, backend)
+      instructions: Instructions.for_session(id, backend),
+      # A new session starts on the first model its backend lists, named, so
+      # what it runs is what the picker shows. nil only if the engine listed
+      # none: then the engine picks.
+      model: first_model(backend, Keyword.get(opts, :profile))
     }
+  end
+
+  defp first_model(backend, profile) do
+    case Loom.Agent.Models.get(backend, profile) do
+      [%{id: id} | _] -> id
+      [] -> nil
+    end
   end
 
   # The directory as the session starts. Made first, so the agent can write

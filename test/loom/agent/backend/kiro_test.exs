@@ -222,19 +222,33 @@ defmodule Loom.Agent.Backend.KiroTest do
       assert Kiro.persist(handle).model == nil
     end
 
-    test "a new session starts on LOOM_KIRO_MODEL; a resumed one keeps its own" do
+    @tag :tmp_dir
+    test "the list puts Kiro's default_model first, and LOOM_KIRO_MODEL before it",
+         %{tmp_dir: dir} do
       previous = Application.get_env(:loom, Loom.Agent, [])
       on_exit(fn -> Application.put_env(:loom, Loom.Agent, previous) end)
 
-      assert {:ok, %{model: nil}} = Kiro.start("a_x", %{})
+      listed =
+        ~s({"models":[{"model_id":"claude-opus-5.5","model_name":"claude-opus-5.5"},) <>
+          ~s({"model_id":"auto","model_name":"auto"},{"model_id":"glm-5"}],"default_model":"auto"})
+
+      cli = Path.join(dir, "kiro-cli")
+      File.write!(cli, "#!/bin/sh\necho '#{listed}'\n")
+      File.chmod!(cli, 0o755)
+      Application.put_env(:loom, Loom.Agent, Keyword.put(previous, :kiro_cli, cli))
+
+      assert [%{id: "auto"}, %{id: "claude-opus-5.5"}, %{id: "glm-5", label: "glm-5"}] =
+               Kiro.models(nil)
 
       Application.put_env(
         :loom,
         Loom.Agent,
-        Keyword.put(previous, :kiro_model, "claude-opus-5.5")
+        previous |> Keyword.put(:kiro_cli, cli) |> Keyword.put(:kiro_model, "claude-opus-5.5")
       )
 
-      assert {:ok, %{model: "claude-opus-5.5"}} = Kiro.start("a_x", %{})
+      assert [%{id: "claude-opus-5.5"}, %{id: "auto"}, %{id: "glm-5"}] = Kiro.models(nil)
+      # The session, not the backend, names the model a new one starts on.
+      assert {:ok, %{model: nil}} = Kiro.start("a_x", %{})
       assert {:ok, %{model: "claude-haiku-5.5"}} = Kiro.start("a_x", %{model: "claude-haiku-5.5"})
       assert {:ok, %{model: nil}} = Kiro.resume("a_x", %{kiro_session_id: "sess_1"})
     end

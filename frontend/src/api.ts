@@ -339,7 +339,7 @@ export type AgentInfo = {
   // The profile (Claude Code or Codex) it talks through, or null for the
   // default. Older servers do not send it.
   profile?: string | null
-  // The model picked in the composer, or null for the backend's default.
+  // The model picked in the composer; null on a session from before every session named its model, shown as the first.
   // Older servers do not send it.
   model?: string | null
   created_at: number
@@ -401,7 +401,7 @@ export async function listProfiles(): Promise<Profile[]> {
   )
 }
 
-export type ModelOption = { id: string; label: string; default: boolean }
+export type ModelOption = { id: string; label: string }
 
 // Once per backend and profile per page load: the list only changes with the
 // machine's configuration, and the composer asks every time a session opens.
@@ -761,7 +761,7 @@ async function apiCall<T>(url: string, init: RequestInit): Promise<T> {
   return body
 }
 
-/** Quick Ask: what a message from Siri or Shortcuts starts; a null model is the backend's default. */
+/** Quick Ask: what a message from Siri or Shortcuts starts; a null model is the first one the backend lists. */
 export type QuickAsk = { backend: AgentBackend; model: string | null }
 
 export function quickAskSettings(): Promise<QuickAsk> {

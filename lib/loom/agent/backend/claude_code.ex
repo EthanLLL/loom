@@ -421,7 +421,7 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       if Port.info(port), do: Port.close(port)
 
       for %{"value" => id} = m <- listed,
-          do: %{id: id, label: label(m, listed), default: id == "default"}
+          do: %{id: id, label: label(m, listed)}
     else
       {:error, reason} ->
         Logger.warning("ClaudeCode: cannot list models: #{reason}")

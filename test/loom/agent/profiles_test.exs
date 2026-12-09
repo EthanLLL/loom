@@ -107,7 +107,7 @@ defmodule Loom.Agent.ProfilesTest do
     assert {:error, "profile junk needs" <> _} = Profiles.codex("junk")
     assert {:error, "profile gone not found" <> _} = Profiles.codex("gone")
 
-    assert [%{id: "a", default: true}, %{id: "b", default: false}] = Codex.models("ok")
+    assert [%{id: "a"}, %{id: "b"}] = Codex.models("ok")
     assert Codex.models("gone") == []
   end
 
@@ -193,8 +193,8 @@ defmodule Loom.Agent.ProfilesTest do
     Application.put_env(:loom, Loom.Agent, Keyword.put(agent, :claude_cli, cli))
 
     assert ClaudeCode.models("relay") == [
-             %{id: "default", label: "Default", default: true},
-             %{id: "opus", label: "Opus 5.5", default: false}
+             %{id: "default", label: "Default"},
+             %{id: "opus", label: "Opus 5.5"}
            ]
 
     assert ["--settings", file] =
