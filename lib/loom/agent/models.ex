@@ -3,8 +3,8 @@ defmodule Loom.Agent.Models do
   The models every backend, on every profile, can be switched to: one list per
   `{kind, profile}` (nil for none), held in memory for the whole node.
 
-  Claude Code's list is fixed here. The others are asked of the engine, which
-  is slow (Kiro and agy run a CLI, seconds each), so nobody else asks: the
+  Every list is asked of the engine, which is slow (Claude Code, Kiro and agy
+  run a CLI, seconds each), so nobody else asks: the
   picker, `Session.set_model/2` and quick ask all read from here. The lists are
   fetched at boot and every 10 minutes after, in a task, so a read waits on an
   engine only for a key never fetched yet (the first read of it, or just after
@@ -22,24 +22,12 @@ defmodule Loom.Agent.Models do
   @every :timer.minutes(10)
   # Per fetch; one that hangs is killed and counts as empty.
   @timeout :timer.seconds(30)
-  # Asked of the engine; Claude Code's is fixed below.
-  @kinds [:codex, :kiro, :antigravity]
-
-  # The settings in force map each alias to an id (`ANTHROPIC_DEFAULT_*_MODEL`),
-  # so the same three work on every profile, Bedrock or a relay alike.
-  @claude_code [
-    %{id: "opus", label: "Opus", default: true},
-    %{id: "sonnet", label: "Sonnet", default: false},
-    %{id: "haiku", label: "Haiku", default: false}
-  ]
+  @kinds [:claude_code, :codex, :kiro, :antigravity]
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: @name)
 
   @doc "The list for `kind` on `profile`, `[]` if the engine offered none."
-  def get(kind, profile \\ nil)
-  def get(:claude_code, _profile), do: @claude_code
-
-  def get(kind, profile),
+  def get(kind, profile \\ nil),
     do: GenServer.call(@name, {:get, {kind, profile}}, @timeout + 1_000)
 
   @doc "Fetch every list now and return once they are in."

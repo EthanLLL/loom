@@ -166,6 +166,46 @@ defmodule Loom.Agent.ProfilesTest do
     ClaudeCode.stop(handle)
   end
 
+  test "Claude Code's models are what the CLI answers to initialize, on the profile's settings",
+       %{tmp_dir: dir} do
+    put(dir, "claude_code", "relay.json", ~s({"env": {}}))
+
+    # Answers the first request on stdin, then waits for stdin to close.
+    reply =
+      ~s({"type":"control_response","response":{"subtype":"success","request_id":"models",) <>
+        ~s("response":{"models":[{"value":"default","displayName":"Default"},) <>
+        ~s({"value":"opus","displayName":"Opus 5.5"}]}}})
+
+    cli = Path.join(dir, "claude-models")
+
+    File.write!(cli, """
+    #!/bin/sh
+    printf '%s\\n' "$@" >> "#{dir}/args"
+    read -r line
+    printf '%s\\n' "$line" > "#{dir}/stdin.$$"
+    echo '{"type":"system","subtype":"status"}'
+    echo '#{reply}'
+    cat > /dev/null
+    """)
+
+    File.chmod!(cli, 0o755)
+    agent = Application.get_env(:loom, Loom.Agent)
+    Application.put_env(:loom, Loom.Agent, Keyword.put(agent, :claude_cli, cli))
+
+    assert ClaudeCode.models("relay") == [
+             %{id: "default", label: "Default", default: true},
+             %{id: "opus", label: "Opus 5.5", default: false}
+           ]
+
+    assert ["--settings", file] =
+             Enum.drop_while(args(dir), &(&1 != "--settings")) |> Enum.take(2)
+
+    assert file == Path.join([dir, "profiles", "claude_code", "relay.json"])
+
+    assert [[request]] = stdins(dir, 1)
+    assert %{"request" => %{"subtype" => "initialize"}} = Jason.decode!(request)
+  end
+
   test "a profile that has gone missing fails the turn by name", %{tmp_dir: dir} do
     {:ok, handle} = ClaudeCode.start("a_1", %{cc_profile: "gone", cc_cwd: dir})
     assert {:error, reason} = ClaudeCode.run_turn(handle, "hi")

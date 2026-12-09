@@ -238,9 +238,11 @@ defmodule Loom.Agent.Backend.Kiro do
   def models(_profile) do
     with {:ok, exe} <- executable(),
          {out, 0} <- run_list_models(exe),
-         {:ok, %{"models" => list}} when is_list(list) <- Jason.decode(out) do
+         {:ok, %{"models" => list} = listed} when is_list(list) <- Jason.decode(out) do
+      default = listed["default_model"] || "auto"
+
       for %{"model_id" => id} = m <- list, is_binary(id) do
-        %{id: id, label: m["model_name"] || id, default: id == "auto"}
+        %{id: id, label: m["model_name"] || id, default: id == default}
       end
     else
       other ->

@@ -172,7 +172,9 @@ defmodule Loom.Agent do
   turn if not), which is what Claude Code needs: the next turn starts a fresh
   `claude --resume`, and the same for Kiro (`session/load` in a fresh
   `kiro-cli acp`) and Antigravity (`session/resume` in a fresh `agy acp`). Codex has one shared app-server, which restarts itself once
-  no codex turn is running. Fire and forget: nothing waits on either.
+  no codex turn is running. The model lists are fetched again too, so a
+  changed setting or profile reaches the picker without waiting for the next
+  scheduled fetch. Fire and forget: nothing waits on any of it.
   """
   def reload_backends do
     for {_, pid, _, _} <- DynamicSupervisor.which_children(Loom.Agent.SessionSupervisor),
@@ -180,6 +182,7 @@ defmodule Loom.Agent do
         do: send(pid, :reload_backend)
 
     Loom.Agent.Codex.Server.reload()
+    Task.start(&Loom.Agent.Models.refresh/0)
     :ok
   end
 

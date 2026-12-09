@@ -398,18 +398,18 @@ defmodule Loom.Agent.SessionTest do
       Phoenix.PubSub.subscribe(Loom.PubSub, Agent.topic(id))
       assert Agent.info(id).model == nil
 
-      assert :ok = Agent.set_model(id, "sonnet")
+      assert :ok = Agent.set_model(id, "small")
 
       assert_receive {:agent_event, ^id,
-                      %{kind: :model_changed, payload: %{model: "sonnet", label: "Sonnet"}}},
+                      %{kind: :model_changed, payload: %{model: "small", label: "Small"}}},
                      500
 
-      assert Agent.info(id).model == "sonnet"
-      assert {:ok, %{model: "sonnet"}} = Store.read_meta(id)
+      assert Agent.info(id).model == "small"
+      assert {:ok, %{model: "small"}} = Store.read_meta(id)
 
       Agent.stop_session(id)
       {:ok, _} = Agent.restore_session(id)
-      assert Agent.info(id).model == "sonnet"
+      assert Agent.info(id).model == "small"
     end
 
     test "a model the backend does not offer is refused" do

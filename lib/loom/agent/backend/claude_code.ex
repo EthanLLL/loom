@@ -157,9 +157,8 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       # Which `Loom.Agent.Profiles` file to pass as `--settings`, or nil for the
       # machine's own configuration. Fixed for the life of the session.
       profile: Backend.meta_get(meta, :cc_profile),
-      # An alias (`opus`, `sonnet`, `haiku`) chosen in the composer, or nil for
-      # the CLI's default. The settings in force map it to a model id
-      # (`ANTHROPIC_DEFAULT_*_MODEL`), so the same three work on any profile.
+      # A model the CLI listed (`models/1`: an alias such as `opus`, or a full
+      # id) chosen in the composer, or nil for the CLI's default.
       model: Backend.meta_get(meta, :model),
       # What the live process is running, so a change is sent to it once, at
       # the start of the next turn. nil with no process.
@@ -379,6 +378,98 @@ defmodule Loom.Agent.Backend.ClaudeCode do
       cc_profile: handle.profile,
       model: handle.model
     }
+  end
+
+  # The CLI's own list, as the Agent SDK's `supportedModels()` gets it: the
+  # reply to an `initialize` control request, computed from the settings in
+  # force. On Bedrock the `ANTHROPIC_DEFAULT_*_MODEL` settings pin what each
+  # alias resolves to (and keep the list to those); an Anthropic login lists
+  # what its plan offers. No API call is made. Closing the port closes stdin,
+  # which ends the process.
+  @impl Backend
+  def models(profile) do
+    with {:ok, exe} <- executable(),
+         {:ok, profile_args} <- profile_args(%{profile: profile}) do
+      {path, args} =
+        Loom.ChildEnv.command(
+          exe,
+          ~w(-p --verbose --input-format stream-json --output-format stream-json
+             --setting-sources user) ++ profile_args
+        )
+
+      port =
+        Port.open({:spawn_executable, path}, [
+          :binary,
+          :exit_status,
+          :use_stdio,
+          :hide,
+          args: args,
+          cd: default_cwd(),
+          env: Loom.ChildEnv.port_env()
+        ])
+
+      Port.command(
+        port,
+        Jsonl.line(%{
+          "type" => "control_request",
+          "request_id" => "models",
+          "request" => %{"subtype" => "initialize"}
+        })
+      )
+
+      listed = await_models(port, "")
+      if Port.info(port), do: Port.close(port)
+
+      for %{"value" => id} = m <- listed,
+          do: %{id: id, label: label(m, listed), default: id == "default"}
+    else
+      {:error, reason} ->
+        Logger.warning("ClaudeCode: cannot list models: #{reason}")
+        []
+    end
+  end
+
+  # `default` is named "Default" whatever it runs; say what that is, by the
+  # name of the entry that resolves to the same model, or else its id.
+  defp label(%{"value" => "default", "resolvedModel" => resolved} = m, listed) do
+    named =
+      Enum.find_value(listed, fn
+        %{"value" => id, "resolvedModel" => ^resolved, "displayName" => name}
+        when id != "default" ->
+          name
+
+        _ ->
+          nil
+      end)
+
+    "#{m["displayName"] || "Default"} · #{named || resolved}"
+  end
+
+  defp label(m, _listed), do: m["displayName"] || m["value"]
+
+  defp await_models(port, buffer) do
+    receive do
+      {^port, {:data, chunk}} ->
+        {lines, rest} = Jsonl.split(buffer <> chunk)
+
+        Enum.find_value(lines, fn line ->
+          case Jason.decode(line) do
+            {:ok,
+             %{
+               "type" => "control_response",
+               "response" => %{"request_id" => "models", "response" => %{"models" => models}}
+             }} ->
+              models
+
+            _ ->
+              nil
+          end
+        end) || await_models(port, rest)
+
+      {^port, {:exit_status, status}} ->
+        Logger.warning("ClaudeCode: cannot list models: claude exited with status #{status}")
+        []
+    end
   end
 
   @impl Backend
