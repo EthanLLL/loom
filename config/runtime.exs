@@ -27,15 +27,16 @@ config :loom, LoomWeb.Endpoint, http: [port: String.to_integer(System.get_env("P
 # because a deploy replaces `priv/`.
 config :loom, :home, System.get_env("LOOM_HOME") || Path.expand("~/.loom")
 
-# Minutes a session keeps its Claude Code or Kiro process after its last turn.
-# A cold start is ~4 s; a warm process is 275–500 MB, more as it ages.
+# Minutes a session keeps its Claude Code, Kiro or Antigravity process after
+# its last turn. A cold start is ~4 s; a warm process is 270–500 MB, more as it
+# ages.
 idle_release_minutes =
   case Integer.parse(System.get_env("LOOM_IDLE_RELEASE_MINUTES", "5")) do
     {n, ""} when n > 0 -> n
     _ -> raise "LOOM_IDLE_RELEASE_MINUTES is not a whole number of minutes above 0"
   end
 
-# Agent sessions run Claude Code, Codex or Kiro as a child process; loom runs no
+# Agent sessions run Claude Code, Codex, Kiro or Antigravity as a child process; loom runs no
 # model requests of its own, so there is no API key or region here. The CLIs
 # must be on PATH and already logged in — they decide which model and which
 # credentials to use. Applies to every environment.
@@ -44,11 +45,12 @@ config :loom, Loom.Agent,
   claude_cli: System.get_env("LOOM_CLAUDE_CLI") || "claude",
   codex_cli: System.get_env("LOOM_CODEX_CLI") || "codex",
   kiro_cli: System.get_env("LOOM_KIRO_CLI") || "kiro-cli",
-  # The model a new Kiro session starts on, e.g. claude-opus-5.5; unset, `auto`.
+  # Put first in Kiro's model list, e.g. claude-opus-5.5; unset, Kiro's
+  # `default_model` stays first.
   kiro_model: System.get_env("LOOM_KIRO_MODEL"),
   agy_cli: System.get_env("LOOM_AGY_CLI") || "agy",
-  # The model a new Antigravity session starts on, an id `agy models` lists
-  # (e.g. gemini-4-neon-high); unset, agy's default.
+  # The same for Antigravity, an id `agy models` lists (e.g.
+  # gemini-4-neon-high); unset, agy's own first.
   agy_model: System.get_env("LOOM_AGY_MODEL"),
   # Working directory for new sessions. Sessions have no project root of their
   # own: which project is being worked on is a fact in the conversation, and

@@ -31,7 +31,7 @@ One behaviour, per turn rather than per process:
 | `interrupt/1` | ask the engine to stop the running turn; it must end in `{:ended, :interrupted, _}` |
 | `decode/2` | turn a backend message into `{:started, _}`, `{:ended, reason, _}`, `{:undelivered, ref, message}`, `{:event, kind, payload}` / `{:delta, map}`, or `:ignore` |
 | `persist/1` | what goes into the session header |
-| `models/0`, `set_model/2` | the composer's model menu |
+| `models/1`, `set_model/2` | a profile's model list, in order, the first a new session's; asked only by `Loom.Agent.Models` |
 | `release/1` | let go of a warm process (idle timer, `/reload`) |
 | `stop/1` | the session is deleted |
 
@@ -59,7 +59,7 @@ Header fields per backend:
 | process | one `claude -p` per session | one `codex app-server` for all sessions | one `kiro-cli acp` per session | one `agy acp` per session |
 | spawned | first turn after start or release | at Loom boot | first turn after start or release | first turn after start or release |
 | idle release | yes | no-op | yes | yes |
-| size | ~275 MB, +~2 MB per turn | ~24 MB total | ~580 MB (108 MB Rust relay + 475 MB Node engine) plus MCP servers | ~185 MB idle, ~240 MB with a session open, ~280 MB after a few turns (one Go process) |
+| size | ~275 MB, +~2 MB per turn (~400 MB with MCP servers) | ~24 MB total | ~580 MB (108 MB Rust relay + 475 MB Node engine) plus MCP servers | ~185 MB idle, ~240 MB with a session open, ~280 MB after a few turns (one Go process), plus ~35× every audio or image file it reads, kept until release |
 | conversation store | `~/.claude/projects/<cwd-slug>/<uuid>.jsonl` | `<codexHome>` rollouts | `~/.kiro/sessions` | `~/.gemini/antigravity-cli/conversations` |
 
 **Claude Code.** The cold start is paid once per session, so the process is
@@ -99,11 +99,12 @@ unaffected; the next turn pays the cold start.
 
 **`/reload`** (`Loom.Agent.reload_backends/0`) sends every session
 `:reload_backend`: idle sessions release now, a session mid-turn sets
-`reload_after_turn` and releases when the turn ends. So the next CC or Kiro
-spawn rereads settings, MCP servers, skills and (Kiro) the agent file. Codex:
-`Codex.Server.reload/0`, §9.3.
+`reload_after_turn` and releases when the turn ends. So the next CC, Kiro or
+Antigravity spawn rereads settings, MCP servers, skills and (Kiro) the agent
+file. Codex: `Codex.Server.reload/0`, §9.3. Every model list is fetched again
+too (`Loom.Agent.Models.refetch/0`, §5).
 
-**Teardown** (CC and Kiro) is `ClaudeCode.kill_tree/1`: SIGKILL to the process
+**Teardown** (CC, Kiro and Antigravity) is `ClaudeCode.kill_tree/1`: SIGKILL to the process
 and every descendant, snapshotted with `pgrep -P` before anything is killed,
 because orphans are reparented to init and the relation is lost. CC is three
 deep (shim → launcher → runtime; killing the outermost orphaned a 24 MB
@@ -118,18 +119,19 @@ kill; the `exit_status` that still arrives is swallowed.
 
 | Variable | Default | Used for |
 |---|---|---|
-| `LOOM_CLAUDE_CLI` | `claude` | CC executable, looked up on `PATH` |
+| `LOOM_CLAUDE_CLI` | `claude` | CC executable, looked up on `PATH` (also the model list's `initialize`) |
 | `LOOM_CODEX_CLI` | `codex` | Codex executable |
 | `LOOM_KIRO_CLI` | `kiro-cli` | Kiro executable (also `chat --list-models`) |
 | `LOOM_AGY_CLI` | `agy` | Antigravity executable (also `agy models`) |
-| `LOOM_WORKSPACE` | `$HOME` | cwd of new sessions (all three) |
-| `LOOM_KIRO_MODEL` | unset (`auto`) | model a new Kiro session starts on |
-| `LOOM_AGY_MODEL` | unset (agy's default) | model a new Antigravity session starts on |
+| `LOOM_WORKSPACE` | `$HOME` | cwd of new sessions (all four) |
+| `LOOM_KIRO_MODEL` | unset (Kiro's `default_model`) | moved to the front of Kiro's list, so new sessions start on it |
+| `LOOM_AGY_MODEL` | unset (agy's first) | the same for Antigravity |
 | `LOOM_IDLE_RELEASE_MINUTES` | `5` | idle release, CC, Kiro and Antigravity |
 | `LOOM_HOME` | `~/.loom` | where profiles live (§10) |
 
-A missing CC or Kiro executable fails the turn (`could not find the `…`
-executable on PATH`). The CLIs must already be logged in; Loom passes no
+A missing CC, Kiro or Antigravity executable fails the turn (`could not find
+the `…` executable on PATH`); a missing `codex` keeps its server retrying with
+backoff. The CLIs must already be logged in; Loom passes no
 credentials.
 
 Every child gets `Loom.ChildEnv.port_env/1`: Loom's own variables are unset
@@ -137,8 +139,11 @@ Every child gets `Loom.ChildEnv.port_env/1`: Loom's own variables are unset
 LOOM_CLAUDE_CLI LOOM_CODEX_CLI LOOM_KIRO_CLI LOOM_AGY_CLI LOOM_WORKSPACE BINDIR ROOTDIR EMU
 PROGNAME` and every `RELEASE_*`), and a release's own directories are removed
 from `PATH`. A port only adds to the parent's environment, so dropped
-variables are passed as `false`. Everything else passes through. stderr is not
-redirected into the protocol stream for any of the three; a non-JSON line on
+variables are passed as `false`. Everything else passes through. Every child
+is spawned through `Loom.ChildEnv.command/2`, as `choom -n 500 -- <exe> …` where
+util-linux has `choom`, so the kernel's OOM killer takes it before Loom; choom
+execs in place, so the port's pid is the CLI's. stderr is not redirected into
+the protocol stream for any of them; a non-JSON line on
 stdout is logged and skipped.
 
 ### 3.2 Claude Code: stream-json over stdin/stdout
@@ -147,7 +152,7 @@ stdout is logged and skipped.
 claude -p --verbose --input-format stream-json --output-format stream-json
        --include-partial-messages --setting-sources user
        --permission-mode bypassPermissions
-       [--settings <profile>] [--model <alias>]
+       [--settings <profile>] [--model <id the CLI listed>]
        (--session-id <uuid> | --resume <uuid>)
        [--append-system-prompt <instructions>]
 ```
@@ -322,9 +327,10 @@ conversation, so it is rebuilt on every start and restore and given again:
 ## 5. Models
 
 Every list comes from `Loom.Agent.Models`, one GenServer holding every
-backend's and every profile's list in memory. Claude Code's is fixed there;
-the others are asked of the engine (`models/1`) at boot and every 10 minutes,
-in a task (30 s per fetch, then killed). The picker, `Session.set_model/2` and
+backend's and every profile's list in memory. Each is asked of the engine
+(`models/1`) at boot, every 10 minutes and on `/reload`, in a task (30 s per
+fetch, then killed). A list is ordered, with no default mark: a new session
+stores its first id. The picker, `Session.set_model/2` and
 quick ask read its copy, so a read is instant once a key has been fetched;
 only a key's first read waits for it. A fetch that comes back empty keeps the
 list it had; an empty key is fetched again on its next read.
@@ -335,19 +341,21 @@ a running turn finishes on its model. No engine restarts.
 
 | | List (`Loom.Agent.Models`) | How it is applied |
 |---|---|---|
-| CC | fixed in `Models`: `opus` (default), `sonnet`, `haiku` | spawn: `--model`. Live process: `{"type":"control_request","request_id":…,"request":{"subtype":"set_model","model":…}}` just before the next message |
-| Codex | `model/list`, minus `hidden`, default from `isDefault`; `[]` when the server is down. On a profile, its `models`, the first the default | `model` on every `turn/start`; on a profile, also on `thread/start` and `thread/resume` |
-| Kiro | `kiro-cli chat --list-models --format json` (2.5–10 s measured); `auto` is the default | `session/set_config_option configId "model"` after every new/load and before a turn when it changed |
+| CC | the CLI's answer to an `initialize` control request, from a short-lived `claude -p` per profile; `default` first, labelled with what it runs | spawn: `--model`. Live process: `{"type":"control_request","request_id":…,"request":{"subtype":"set_model","model":…}}` just before the next message |
+| Codex | `model/list`, minus `hidden`, `isDefault` first; `[]` when the server is down. On a profile, its `models` in order | `model` on every `turn/start`; on a profile, also on `thread/start` and `thread/resume` |
+| Kiro | `kiro-cli chat --list-models --format json` (2.5–10 s measured), `default_model` first, `LOOM_KIRO_MODEL` before it | `session/set_config_option configId "model"` after every new/load and before a turn when it changed |
+| Antigravity | `agy models`, in its order, `LOOM_AGY_MODEL` first | `session/set_model` after new/resume when it differs from `models.currentModelId`; a refusal is logged |
 
-- **CC.** The settings in force map each alias to an id through
-  `ANTHROPIC_DEFAULT_*_MODEL`, so the same three work on every profile.
+- **CC.** The list is what the settings in force offer: on Bedrock the
+  aliases `ANTHROPIC_DEFAULT_*_MODEL` pins (or a `modelPicker` list), on an
+  Anthropic login its plan's models. No API call is made.
   Measured: opus answered, `set_model haiku` was acknowledged, the next answer
   came from haiku in the same process with the conversation intact.
 - **Codex.** Measured: a switched session ran its turn on the new model and
   reported that model's context window.
 - **Kiro.** `session/set_model` fails (`-32603 … has no persistence
   classification`) and v3 ignores `chat.defaultModel`, so the config option is
-  the only way. A new session starts on `LOOM_KIRO_MODEL` if set, else `auto`.
+  the only way. `LOOM_KIRO_MODEL` only moves its id to the front of the list.
   A refused `set_config_option` is logged only.
 
 Caches are per model: the first turn after a switch writes the whole
@@ -448,8 +456,10 @@ Tool names: `shell`, `apply_patch`, `web_search`, else the item's `tool`.
 A prompt reply is only ever an end, never a start: a turn whose `turn_start`
 never came goes from `:starting` straight to `:idle`. Antigravity has no
 `turn_start`, so its start is the first live `session/update` while a prompt is
-in flight; its mapping is otherwise Kiro's, and the reply to a prompt a steer
-replaced (`end_turn`, at once) is nothing.
+in flight; its mapping is otherwise Kiro's for text, tools and the prompt
+reply, and the reply to a prompt a steer replaced (`end_turn`, at once) is
+nothing. Its context comes from `usage_update` (§6.4); it has no compaction
+or model-fallback update.
 
 ACP text has no block id. A change of kind or of `_meta.kiro.replayId`, a tool
 call, or the prompt's reply closes a block; Loom mints random block ids
@@ -474,12 +484,14 @@ a 32K conversation reported 157K. Each adapter takes the last call instead:
   percents disagree; the window is inferred from the item with the most
   tokens, snapped to 128K / 200K / 256K / 400K / 1M / 2M, else the last known
   window, else 1M. The `session/load` reply's `_meta.contextUsage` seeds it.
+- **Antigravity:** `usage_update {used, size}`: `used` is the context, `size`
+  the window (the last known one kept when absent).
 
 Cost is not shown: Codex reports none, Kiro reports credits.
 
 ## 7. Permissions and approvals
 
-Nobody is there to approve, so all three run in auto mode, and any request
+Nobody is there to approve, so all four run in auto mode, and any request
 from a backend is answered: an unanswered JSON-RPC request hangs the turn
 forever with no error.
 
@@ -506,6 +518,9 @@ forever with no error.
   questions mid-turn. Use your best judgement, say what you assumed, and
   continue."}`. `fs` and `terminal` are declared false, and any other request
   (`fs/*`, `terminal/*`, …) gets error `-32601`.
+- **Antigravity:** `agy acp --dangerously-skip-permissions`. A
+  `session/request_permission` that comes anyway gets allow-once; anything
+  else gets `-32601` "not supported by loom".
 
 ## 8. Turn control
 
@@ -581,6 +596,8 @@ Interrupted text is not in the backend's history, which is why
   passes it on both; `kiro-cli settings` stays the one place to set it. An
   out-of-range value (outside 0–80) is the engine's to reject: the session
   fails to open with its message.
+- **Antigravity:** not intercepted; `/compact` goes to agy as an ordinary
+  prompt and there is no compaction signal.
 
 ## 9. Resume and recovery
 
@@ -596,6 +613,8 @@ Interrupted text is not in the backend's history, which is why
   network.
 - **Kiro:** `session/load` on the first turn after spawn. A session restored
   before its first turn has no `kiro_session_id` and just opens one.
+- **Antigravity:** `session/resume` with `agy_session_id` on the first turn
+  after spawn; without one it opens a new session.
 
 A session found mid-turn on disk after a restart, clean or not, ends that turn
 (`:turn_done`, reason `restarted`) and comes back `:idle`, not resumed: the
@@ -604,7 +623,7 @@ backend's history twice.
 
 ### 9.2 A conversation that never ran
 
-All three write a conversation only on its first turn. A session created and
+All four write a conversation only on its first turn. A session created and
 restarted before anything was sent has an id and nothing behind it:
 
 - **CC:** `--resume` prints `No conversation found` and exits 1. If a
@@ -614,6 +633,8 @@ restarted before anything was sent has an id and nothing behind it:
 - **Codex:** `thread/resume` fails `no rollout found for thread id`; the
   adapter opens a new thread, at restore and when reattaching after a respawn.
 - **Kiro:** a failed `session/load` opens a new session.
+- **Antigravity:** a failed `session/resume` opens a new session, dropping the
+  old id.
 
 A write to a CLI that has already exited is ignored; the `exit_status` that
 follows reports it.
@@ -651,8 +672,8 @@ restart took ~10 ms, and the thread then used an MCP server added meanwhile.
 
 A CC or Codex session can be bound at creation to a profile,
 `$LOOM_HOME/profiles/<backend>/<name>.json` (`Loom.Agent.Profiles`). Names
-match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. Creating a Kiro session with a
-profile, or naming one of another backend's, is refused.
+match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. Creating a Kiro or Antigravity
+session with a profile, or naming one of another backend's, is refused.
 
 The header stores only the name, so the key stays in the file and an edit takes
 effect at the next spawn (CC) or resume (Codex). A profile that has gone
@@ -733,6 +754,10 @@ turn at the first retry and failed it again at each later one.
 
 **Kiro:** Loom maps no retry notification. A `session/prompt` error fails the
 turn with its message and `data.errorType`; a `model_fallback` is logged.
+
+**Antigravity:** no retry notification is mapped either. A `session/prompt`
+error fails the turn with its message; `stopReason: "refusal"` fails it as
+"the model refused to continue".
 
 Reproduce with a local server answering every POST with 503:
 `ANTHROPIC_BEDROCK_BASE_URL=http://127.0.0.1:<port> CLAUDE_CODE_MAX_RETRIES=3`

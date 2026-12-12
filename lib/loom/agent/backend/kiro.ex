@@ -47,8 +47,8 @@ defmodule Loom.Agent.Backend.Kiro do
   The composer's model is the session config option `model`
   (`session/set_config_option`), set after every new/load and again before a
   turn when it changed; `kiro-cli acp --model` would select the v2 engine.
-  `models/0` asks `kiro-cli chat --list-models` and keeps the answer a while,
-  since it takes a couple of seconds.
+  `models/1` asks `kiro-cli chat --list-models`; `Loom.Agent.Models` keeps
+  the answer, since it takes a couple of seconds.
 
   ## Start and end
 

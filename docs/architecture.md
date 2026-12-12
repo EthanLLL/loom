@@ -45,6 +45,11 @@ no turn running is only logged. Each end is one `:turn_done` with its
 `reason`; `completed` and `failed` are announced (§2.6), all four count as
 unread.
 
+**Unread.** A turn end records `ended_seq`; a device that has the conversation
+on screen sends `seen` with the newest seq it shows (`seen_seq`), and the
+summary says `unread` until one covers the end. Both are kept in the header.
+Submitting is not seeing.
+
 ### 2.2 Submit and stop
 
 | State | Action | Returns |
@@ -81,9 +86,9 @@ message twice. It counts as unread, is not announced, and is not activity for
 
 ### 2.4 Idle release, `/reload` and `/cron`
 
-A Claude Code process is ~275 MB, a Kiro one ~500 MB, an Antigravity one
-~280 MB, so each session lets its
-backend process go after `LOOM_IDLE_RELEASE_MINUTES` (default 5) with no turn;
+A Claude Code process is ~400 MB with its MCP servers, a Kiro one ~500 MB,
+an Antigravity one ~270 MB (plus ~35× every audio or image file it has read,
+kept until it goes), so each session lets its backend process go after `LOOM_IDLE_RELEASE_MINUTES` (default 5) with no turn;
 the next turn pays a cold start of about 4 s. The conversation is unaffected,
 being in the backend's own store. For Codex, whose app-server is shared, it is
 a no-op.
@@ -95,7 +100,9 @@ fresh `claude --resume` (or `session/load` in a fresh `kiro-cli acp`,
 `session/resume` in a fresh `agy acp`) with new
 settings, MCP servers and skills. The shared Codex app-server restarts once no
 Codex turn is running and reattaches threads silently
-([backends.md §2](backends.md)). `/cron` lists the jobs (§2.5).
+([backends.md §2](backends.md)). It also fetches every model list again, so a
+changed setting or profile reaches the picker at once. `/cron` lists the jobs
+(§2.5).
 
 ### 2.5 Scheduled prompts
 
@@ -144,9 +151,13 @@ stay on Loom's side.
   (`GET /api/models?backend=…`, with `&profile=…` for a session on one), else
   422. It is kept in the header and
   announced in the transcript (`:model_changed`). No fallback model, so who
-  answered is always visible. A new Kiro session starts on `LOOM_KIRO_MODEL`
-  (unset, `auto`), an Antigravity one on `LOOM_AGY_MODEL` (unset, agy's
-  default).
+  answered is always visible. The lists come from `Loom.Agent.Models`, which
+  asks each engine, per profile, at boot, every 10 minutes and on `/reload`
+  (Claude Code through its CLI's `initialize`; [backends.md §5](backends.md)).
+  A list is ordered, with no default mark: a new session stores its first id,
+  so the header always names what it runs. `LOOM_KIRO_MODEL` and
+  `LOOM_AGY_MODEL` only move a model to the front (unset, Kiro's
+  `default_model` and agy's first).
 - **Profiles.** Another provider or key for one session, fixed at creation
   like the backend (`profile` on `POST /api/agents`); `GET /api/profiles`
   lists them with their backend. `$LOOM_HOME/profiles/claude_code/<name>.json`
@@ -196,6 +207,11 @@ applied.
   backend ids go in `backend_ref`, for dedup on reattach.
 - **Multiple devices.** A client joins `agent:<id>` with the last `seq` it saw
   and gets the gap. PubSub fans out; the channel holds no state.
+- **History beyond the window.** A session keeps its last 500 events; a
+  fuller transcript sets `truncated_before`. Older pages come by `history` on
+  the agent channel (`before` or `from` a seq, 200 a page, at most 500), read
+  from `events.jsonl` in the channel's own process, so the session holds none
+  of them.
 - **Session list** is pushed on the `agents` lobby channel, ordered by
   `last_active_at` (last user message, reply or turn end, derived from the
   transcript on restore). Devices, apps, the directory order and search ride
@@ -213,7 +229,8 @@ applied.
   on the lobby channel): user messages and replies only, the match checked
   again in the decoded text, and a newer search from the same client kills
   the running one. Without `rg` it says so and the client matches titles
-  only.
+  only. A hit names its event's `seq`; opening it lands on that message,
+  fetched by `history` if the client does not hold it.
 
 ### 3.1 Signing in
 
@@ -251,7 +268,7 @@ Everything under `/api` but sign-in needs the bearer token
 /api/agents/:id/files…       attachments: upload, read, rename, delete
 /api/agents/:id/output/*, …/zip/*, …/tree, …/canvas      output and canvas
 /api/sessions[/:id]          terminals; /api/layout their tabs and panes
-/api/devices[/:id]           devices, install codes, …/rtc offers
+/api/devices[/:id]           devices, install codes, ice servers, …/rtc offers
 /api/push…                   Web Push key and subscriptions
 /api/node/*                  the loom-node CLI on this host (§4.4)
 /node/install/:code, /node/download/:target              device install
@@ -286,7 +303,8 @@ stops its backend and makes the move as it exits, and a restart in between
 finishes it.
 
 There is no message log. The conversation belongs to the backend (CC's
-`~/.claude/projects/…`, Codex's thread store, Kiro's `~/.kiro/sessions`);
+`~/.claude/projects/…`, Codex's thread store, Kiro's `~/.kiro/sessions`,
+agy's `~/.gemini/antigravity-cli/conversations`);
 `events.jsonl` is only the display truth and may legitimately differ, e.g.
 text streamed before an interrupt. **Never reconcile one against the other.**
 
@@ -310,7 +328,8 @@ shown and the paths sent to the backend are stored separately.
 At every turn end Loom diffs `output/` against a snapshot and emits
 `:output_files` before `turn_done`, so a download card appears whether or not
 the model linked the file. One card per top-level name: a directory with
-`index.html` is a page, any other directory a zip (stored, capped at 1 GB).
+`index.html` is a page, any other directory a folder, opened in the canvas's
+file tree with its zip (stored, capped at 1 GB) a button away.
 Downloads need the bearer token, so they are fetched as blobs.
 `Output.resolve/2` refuses paths outside `output/` and any symlink.
 
@@ -505,20 +524,26 @@ Loom.Supervisor (one_for_one)
 ├─ Registry + DynamicSupervisor   Loom.Agent.Session (max_restarts 20/5s)
 ├─ Task.Supervisor
 ├─ Loom.Agent.Codex.Server        the one shared codex app-server
+├─ Loom.Agent.Models              every backend's and profile's model list
 ├─ Loom.Agent.Bootstrap           reattaches persisted sessions at boot
 ├─ Loom.Cron                      scheduled prompts, after the sessions are back
 ├─ Loom.Agent.DirectoryOrder      the shared directory order
 ├─ Loom.Nodes                     the user's devices (loom-node)
 ├─ Loom.Apps                      apps registry; writes their units and Caddy's config
 ├─ Loom.Push                      notifications when a turn ends
+├─ Loom.Turn                      TURN credentials for Connect
 ├─ Loom.Auth                      passkeys, the authenticator, logins
 ├─ Loom.Restarter                 restart-when-idle, for deploys
 └─ LoomWeb.Endpoint
 ```
 
 `Codex.Server` respawns its OS process itself, with backoff, so a `codex` that
-fails instantly cannot crash-loop the application. `loom.service` sets
-`OOMPolicy=continue`: an OOM kill takes its victim, not every session.
+fails instantly cannot crash-loop the application. Everything Loom spawns
+runs at OOM score +500 (`choom -n 500 --`, through `Loom.ChildEnv.command/2`;
+choom execs in place, so the port's pid is the child's), so under memory
+pressure the kernel kills an agent or a shell before Loom. `loom.service` sets
+`OOMPolicy=continue`: the victim's turn ends failed, the session and the
+service stay up. Without `choom` on `PATH` children spawn as before.
 
 Everything Loom spawns, agent CLIs and terminal shells, gets
 `Loom.ChildEnv`: Loom's own variables (`SECRET_KEY_BASE`, `LOOM_PASSWORD`,
@@ -528,7 +553,7 @@ Everything Loom spawns, agent CLIs and terminal shells, gets
 
 Skills ship in the repo (`skills/*/SKILL.md`, `node/SKILL.md`) and
 `rel/deploy.sh` copies them into each backend's skill directory (`~/.claude`,
-`~/.codex`, `~/.kiro`). They hold platform facts only.
+`~/.codex`, `~/.kiro`, `~/.gemini/config`). They hold platform facts only.
 
 ## 8. Terminals
 

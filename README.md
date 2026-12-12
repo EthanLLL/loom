@@ -38,13 +38,19 @@ Vite + React + xterm.js in `frontend/`. The `claude`, `codex`, `kiro-cli` and
 
 **Sessions**
 - Claude Code, Codex, Kiro or Antigravity, chosen per session and fixed for its life.
+  The model is switchable at any time, from the engine's own list.
 - Every device sees the same session; a reconnecting tab replays only what it
-  missed. A message sent mid-turn joins the running turn.
+  missed, and older history loads as you scroll. A message sent mid-turn joins
+  the running turn.
+- A finished turn you haven't seen marks its session unread, on every device.
 - Attachments (images scaled to 2000 px in the browser, EXIF kept). The
   composer keeps a draft per session.
 - `/compact`, `/reload` (new CC / Codex / Kiro / Antigravity config, no restart), `/cron`.
 - Groups, one level deep, in the sidebar; search over titles and over what
-  was said (ripgrep). A deleted session goes to a trash on disk.
+  was said (ripgrep), a hit opening at its message. A deleted session goes to
+  a trash on disk.
+- Light on memory: an idle session lets its CLI go after 5 minutes, and if
+  memory runs out the kernel kills an agent or a shell before Loom.
 
 **Canvas.** Whatever an agent writes to the session's `output/` opens beside
 the chat: pages, charts, images, video, PDF, Markdown, tables. A file tree
@@ -75,7 +81,10 @@ serve several Looms.
 H.264 from [loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen) on
 the Mac's `127.0.0.1:5960`, or macOS Screen Sharing over VNC (5900) when that
 is not running. WebRTC goes direct when the two networks allow it (hole
-punching, STUN only, no TURN); otherwise Loom relays it.
+punching over STUN); otherwise through a TURN relay if one is configured
+(Amazon Kinesis Video Streams); otherwise Loom relays it. The Mac sizes the
+picture and its rate to the kind of line it got: the LAN, the internet, or
+Loom's relay.
 
 **Browser.** An optional Chromium on a virtual display that agents drive over
 CDP. Started on first use, stopped after 10 idle minutes; logins persist. You

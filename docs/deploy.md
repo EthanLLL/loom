@@ -30,6 +30,9 @@ Optional:
 - `rg` (ripgrep): search over what was said. Without it search finds sessions
   by title only, and says so.
 - The browser stack (Xvfb, x11vnc, a Chromium): the agents' shared browser.
+- `choom` (util-linux; on Ubuntu and Debian already): spawns agents and
+  shells at OOM score +500, so the kernel's OOM killer takes them before Loom.
+  Without it they compete with Loom.
 
 ## 2. Toolchain
 
@@ -164,11 +167,13 @@ Optional:
 | `LOOM_CLAUDE_CLI` | `claude` | The Claude Code binary: a name on `PATH`, an absolute path or a wrapper. |
 | `LOOM_CODEX_CLI` | `codex` | The same, for Codex. |
 | `LOOM_KIRO_CLI` | `kiro-cli` | The same, for Kiro. |
-| `LOOM_KIRO_MODEL` | Kiro's `auto` | The model a new Kiro session starts on, an id from `kiro-cli chat --list-models`. |
+| `LOOM_KIRO_MODEL` | Kiro's `default_model` | Put first in Kiro's model list, so new sessions start on it; an id from `kiro-cli chat --list-models`. |
 | `LOOM_AGY_CLI` | `agy` | The same, for Antigravity. |
-| `LOOM_AGY_MODEL` | agy's default | The model a new Antigravity session starts on, an id from `agy models`. |
+| `LOOM_AGY_MODEL` | the first `agy models` lists | The same, for Antigravity; an id from `agy models`. |
 | `LOOM_APPS_PORT` | `5000` | The port Caddy serves the apps on, at `LOOM_BIND`. |
 | `LOOM_APPS_URL` | `http://localhost:<LOOM_APPS_PORT>` | The apps' public origin, e.g. `https://apps.example.com` (§7). Unset, apps work on this machine only. |
+| `LOOM_TURN_KVS_CHANNEL` | unset | A Kinesis Video Streams signaling channel's ARN, for Connect's TURN relay (§10). |
+| `LOOM_TURN_AWS_PROFILE` | unset (the `AWS_*` variables) | The AWS profile allowed to fetch that channel's TURN servers. |
 
 No TLS settings and no model keys are needed. Loom also passes its own
 environment on to agents and terminals, so set `HOME`, `SHELL`, `LANG` and
@@ -237,8 +242,8 @@ written for one machine. Copy it and adjust:
   toolchain: `~/.local/bin`, the OTP and Elixir `bin` directories, Node's
   `bin` (by version, under nvm), Go, and wherever the agent CLIs are.
 
-[`rel/systemd/promote-next.sh`](../rel/systemd/promote-next.sh) hard-codes
-the release directory too; set `rel=` to `<repository>/_build/prod/rel`.
+[`rel/systemd/promote-next.sh`](../rel/systemd/promote-next.sh) finds the
+releases from its own location, so it needs no edit.
 
 ```sh
 sudo cp rel/systemd/loom.service /etc/systemd/system/   # the edited copy
@@ -272,8 +277,10 @@ What the unit does:
 
 - `KillMode=control-group`: stopping Loom stops every agent and terminal it
   started.
-- `OOMPolicy=continue`: the kernel's OOM killer takes one process, usually a
-  runaway agent tool, and not the service.
+- `OOMPolicy=continue`: when the kernel's OOM killer takes a process, the
+  service stays up. Everything Loom spawns runs at OOM score +500 (`choom`,
+  §1), so the victim is an agent or a shell; its turn ends failed and the
+  session carries on.
 
 Once it is up, sign in and, in Settings → Sign-in, add a passkey or an
 authenticator. Until an authenticator exists, the password alone gets in.
@@ -488,6 +495,6 @@ Back up `~/.loom` (or `LOOM_HOME`) and `.env`. In `~/.loom`:
 | `profiles/` | Claude Code and Codex profiles, which hold API keys |
 
 The agent CLIs keep their own state and credentials in `~/.claude`,
-`~/.codex` and `~/.kiro`; back those up as well if sessions should resume
+`~/.codex`, `~/.kiro` and `~/.gemini`; back those up as well if sessions should resume
 after a restore. The browser's logins are in
 `~/.local/share/loom-browser/profile`.
