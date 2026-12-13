@@ -49,7 +49,7 @@ defmodule LoomWeb.AgentChannelTest do
   defp backend_sends(id, out) do
     [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
     send(pid, {:stub, out})
-    _ = Agent.info(id)
+    _ = :sys.get_state(pid)
     :ok
   end
 
@@ -75,6 +75,39 @@ defmodule LoomWeb.AgentChannelTest do
       assert {:ok, snapshot, _socket} = attach(id, %{"since_seq" => first.last_seq})
       assert Enum.all?(snapshot.events, &(&1.seq > first.last_seq))
       assert Enum.any?(snapshot.events, &(&1.kind == :user))
+    end
+
+    test "a cold join gets only the newest events that fit; history has the rest", %{id: id} do
+      big = String.duplicate("x", 100_000)
+
+      for n <- 1..5,
+          do: backend_sends(id, [{:event, :assistant_text, %{block_id: "b#{n}", text: big}}])
+
+      {:ok, snapshot, socket} = attach(id)
+      texts = Enum.filter(snapshot.events, &(&1.kind == :assistant_text))
+      assert length(texts) == 2
+      [first | _] = snapshot.events
+      assert snapshot.truncated_before == first.seq - 1
+      assert List.last(snapshot.events).seq == snapshot.last_seq
+
+      ref = push(socket, "history", %{"before" => first.seq})
+      assert_reply ref, :ok, %{events: older}
+      assert Enum.count(older, &(&1.kind == :assistant_text)) == 3
+    end
+
+    test "a rejoin is not cut, so the client is left no hole", %{id: id} do
+      :ok = Agent.rename(id, "held already")
+      {:ok, first, socket} = attach(id)
+      assert first.last_seq > 0
+      Process.unlink(socket.channel_pid)
+      leave(socket)
+      big = String.duplicate("x", 100_000)
+
+      for n <- 1..5,
+          do: backend_sends(id, [{:event, :assistant_text, %{block_id: "b#{n}", text: big}}])
+
+      {:ok, snapshot, _socket} = attach(id, %{"since_seq" => first.last_seq})
+      assert Enum.count(snapshot.events, &(&1.kind == :assistant_text)) == 5
     end
 
     test "joining a session that does not exist is refused" do
@@ -261,7 +294,6 @@ defmodule LoomWeb.AgentChannelTest do
     test "pages of the transcript on disk, either side of a seq", %{id: id} do
       {:ok, _snapshot, socket} = attach(id)
       for n <- 1..3, do: Agent.rename(id, "title #{n}")
-      _ = Agent.info(id)
       {:ok, %{events: all}, _} = attach(id)
       [a, b, c] = all |> Enum.filter(&(&1.kind == :renamed)) |> Enum.map(& &1.seq)
 

@@ -326,14 +326,16 @@ conversation, so it is rebuilt on every start and restore and given again:
 
 ## 5. Models
 
-Every list comes from `Loom.Agent.Models`, one GenServer holding every
-backend's and every profile's list in memory. Each is asked of the engine
-(`models/1`) at boot, every 10 minutes and on `/reload`, in a task (30 s per
-fetch, then killed). A list is ordered, with no default mark: a new session
-stores its first id. The picker, `Session.set_model/2` and
-quick ask read its copy, so a read is instant once a key has been fetched;
-only a key's first read waits for it. A fetch that comes back empty keeps the
-list it had; an empty key is fetched again on its next read.
+Every list comes from `Loom.Agent.Models`, one GenServer owning an ETS table
+of every backend's and every profile's list. Each is asked of the engine
+(`models/1`) at boot and on `/reload`, in a task (30 s per fetch, then killed),
+and Codex's again whenever its app-server (re)starts; there is no timer. An
+engine whose CLI is not on the machine (`installed?/0`) is skipped until a
+later boot or reload finds it. A list is ordered, with no default mark: a new
+session stores its first id. The picker, `Session.set_model/2` and quick ask
+read the table, so a read never waits on the server once a key has been
+fetched; only a key's first read waits for it. A fetch that comes back empty keeps the
+list it had, or leaves the key empty until the next reload.
 `Session.set_model/2` refuses an id that is not in the list (so nothing can be
 picked while Codex is down or Kiro's list failed). A switch is stored in the
 header (`model`), emitted as `:model_changed`, and applies from the next turn;

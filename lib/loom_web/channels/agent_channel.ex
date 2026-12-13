@@ -14,7 +14,13 @@ defmodule LoomWeb.AgentChannel do
 
   Join replies with everything after the client's `since_seq`, so a phone
   opening cold passes 0 and gets the transcript, while a laptop reconnecting
-  passes its last seq and gets only the gap.
+  passes its last seq and gets only the gap. A cold join gets only the newest
+  events that fit in `@join_bytes`, with `truncated_before` moved up to match;
+  the rest is a `history` page away. Measured by size, not count: one long
+  tool output can make 500 events megabytes, and on a slow line a reply that
+  takes longer than the client's join timeout never gets in, since every retry
+  queues behind the last on the same socket. A rejoin is not cut: the client
+  keeps what it holds and appends, so a cut would leave a hole.
 
   Nothing here holds session state: the `Loom.Agent.Session` process owns it and
   broadcasts on PubSub, so a channel crash or a closed tab costs nothing.
@@ -27,6 +33,10 @@ defmodule LoomWeb.AgentChannel do
   @history_page 200
   @history_max 500
 
+  # What a cold join's events may add up to (`:erlang.external_size/1`, close
+  # to their JSON). The newest event always goes, however big.
+  @join_bytes 256 * 1024
+
   @impl true
   def join("agent:" <> id, params, socket) do
     if Agent.exists?(id) do
@@ -34,6 +44,7 @@ defmodule LoomWeb.AgentChannel do
       device = Map.get(params, "device", "unknown")
 
       {:ok, snapshot} = Agent.attach(id, since_seq)
+      snapshot = cap(snapshot, since_seq)
 
       # No `Phoenix.PubSub.subscribe/2` here: `Phoenix.Channel.Server` already
       # subscribed this process to `"agent:<id>"` on the endpoint's PubSub
@@ -124,6 +135,26 @@ defmodule LoomWeb.AgentChannel do
   def handle_info({:agent_delta, _id, delta}, socket) do
     push(socket, "delta", delta)
     {:noreply, socket}
+  end
+
+  defp cap(%{events: events} = snapshot, 0) do
+    case events |> Enum.reverse() |> newest_within(@join_bytes, []) do
+      ^events -> snapshot
+      [first | _] = kept -> %{snapshot | events: kept, truncated_before: first.seq - 1}
+    end
+  end
+
+  defp cap(snapshot, _since_seq), do: snapshot
+
+  # Newest first in, oldest first out.
+  defp newest_within([], _budget, kept), do: kept
+
+  defp newest_within([event | older], budget, kept) do
+    size = :erlang.external_size(event)
+
+    if kept != [] and size > budget,
+      do: kept,
+      else: newest_within(older, budget - size, [event | kept])
   end
 
   defp clamp_limit(n) when is_integer(n), do: n |> max(1) |> min(@history_max)

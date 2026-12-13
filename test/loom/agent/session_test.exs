@@ -52,7 +52,7 @@ defmodule Loom.Agent.SessionTest do
     [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
     send(pid, {:stub, out})
     # Round-trip a call so the message is processed before the test continues.
-    _ = Agent.info(id)
+    _ = :sys.get_state(pid)
     :ok
   end
 
@@ -360,7 +360,10 @@ defmodule Loom.Agent.SessionTest do
       Agent.seen(id, seq - 1)
       assert Agent.info(id).unread
 
+      # `seen/2` is a cast; a call after it means it has been handled.
       Agent.seen(id, seq)
+      [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
+      _ = :sys.get_state(pid)
       refute Agent.info(id).unread
       assert_receive {:agent_summary, %{id: ^id, unread: false}}, 500
     end
@@ -907,6 +910,30 @@ defmodule Loom.Agent.SessionTest do
       BackendStub.await_turn()
       finish_turn(id)
       assert output_events(id) == []
+    end
+  end
+
+  describe "info and the list" do
+    test "are read without the process, so a busy session neither stalls nor drops out" do
+      id = new_session()
+      [{pid, _}] = Registry.lookup(Loom.Agent.Registry, id)
+      :sys.suspend(pid)
+
+      try do
+        {micros, list} = :timer.tc(&Agent.list_sessions/0)
+        assert [%{id: ^id, status: :idle}] = list
+        assert micros < 100_000
+        assert %{id: ^id} = Agent.info(id)
+      after
+        :sys.resume(pid)
+      end
+    end
+
+    test "follow what the session announces" do
+      id = new_session()
+      :ok = Agent.rename(id, "renamed")
+      assert %{title: "renamed"} = Agent.info(id)
+      assert [%{title: "renamed"}] = Agent.list_sessions()
     end
   end
 end

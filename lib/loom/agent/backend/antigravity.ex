@@ -178,6 +178,9 @@ defmodule Loom.Agent.Backend.Antigravity do
   @impl Backend
   def set_model(handle, model), do: {:ok, %{handle | model: model}}
 
+  @impl Backend
+  def installed?, do: match?({:ok, _}, executable())
+
   # `agy models` prints `id<TAB>label` lines, the server's default first
   # (measured: it is the model a new ACP session opens on). Asks the server:
   # only `Loom.Agent.Models` calls this.

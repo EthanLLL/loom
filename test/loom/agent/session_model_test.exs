@@ -59,7 +59,7 @@ defmodule Loom.Agent.SessionModelTest do
   # The engine speaks. A call afterwards guarantees the session handled it.
   defp backend_sends(id, out) do
     send(pid_of(id), {:stub, out})
-    _ = Agent.info(id)
+    _ = :sys.get_state(pid_of(id))
     :ok
   end
 

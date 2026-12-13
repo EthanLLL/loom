@@ -227,6 +227,9 @@ defmodule Loom.Agent.Backend.Kiro do
   @impl Backend
   def set_model(handle, model), do: {:ok, %{handle | model: model}}
 
+  @impl Backend
+  def installed?, do: match?({:ok, _}, executable())
+
   # Kiro marks no default in JSON; `auto` is it (the plain list stars it).
   # Slow (2.5–10 s measured): only `Loom.Agent.Models` calls this.
   @impl Backend

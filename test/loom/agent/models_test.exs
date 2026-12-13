@@ -12,6 +12,8 @@ defmodule Loom.Agent.ModelsTest do
 
     def asks(profile), do: :persistent_term.get({__MODULE__, profile, :asks}, 0)
 
+    def installed?, do: :persistent_term.get({__MODULE__, :installed}, true)
+
     def models(profile) do
       :persistent_term.put({__MODULE__, profile, :asks}, asks(profile) + 1)
 
@@ -34,7 +36,12 @@ defmodule Loom.Agent.ModelsTest do
   setup do
     previous = Application.get_env(:loom, Loom.Agent, [])
     Application.put_env(:loom, Loom.Agent, Keyword.put(previous, :backends, %{kiro: Stub}))
-    on_exit(fn -> Application.put_env(:loom, Loom.Agent, previous) end)
+
+    on_exit(fn ->
+      Application.put_env(:loom, Loom.Agent, previous)
+      :persistent_term.erase({Stub, :installed})
+    end)
+
     # Profiles nothing else uses, so the server's state from other tests is no matter.
     %{profile: "models-test-#{System.unique_integer([:positive])}"}
   end
@@ -81,20 +88,34 @@ defmodule Loom.Agent.ModelsTest do
     assert Models.get(:kiro, p) == @big
   end
 
-  test "an empty key is fetched again on its next read", %{profile: p} do
-    assert Models.get(:kiro, p) == []
-    Stub.put(p, @big)
-    assert Models.get(:kiro, p) == []
-    Process.sleep(50)
-    assert Models.get(:kiro, p) == @big
-  end
-
-  test "a backend that raises gives an empty list and a later read retries", %{profile: p} do
+  test "an empty key stays empty until a reload, and a raise counts as empty", %{profile: p} do
     Stub.put(p, :raise)
     assert Models.get(:kiro, p) == []
     Stub.put(p, @big)
-    Models.get(:kiro, p)
+    assert Models.get(:kiro, p) == []
     Process.sleep(50)
+    assert Models.get(:kiro, p) == []
+    assert Stub.asks(p) == 1
+  end
+
+  test "a fetched list is read from the table, without the server", %{profile: p} do
+    Stub.put(p, @big)
     assert Models.get(:kiro, p) == @big
+    :sys.suspend(Models)
+
+    try do
+      assert Models.get(:kiro, p) == @big
+    after
+      :sys.resume(Models)
+    end
+  end
+
+  test "an engine that is not installed is not asked, then or on later reads", %{profile: p} do
+    :persistent_term.put({Stub, :installed}, false)
+    Stub.put(p, @big)
+    assert Models.get(:kiro, p) == []
+    assert Models.get(:kiro, p) == []
+    Process.sleep(50)
+    assert Stub.asks(p) == 0
   end
 end

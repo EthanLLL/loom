@@ -312,6 +312,12 @@ defmodule Loom.Agent.Backend.Codex do
     }
   end
 
+  @impl Backend
+  def installed? do
+    exe = Application.get_env(:loom, Loom.Agent, [])[:codex_cli] || "codex"
+    System.find_executable(exe) != nil
+  end
+
   # A profile's own list, the first its default: `model/list` only knows the
   # machine's provider. Empty if the file has gone; turns say why.
   @impl Backend

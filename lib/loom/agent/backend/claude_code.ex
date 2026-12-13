@@ -380,6 +380,9 @@ defmodule Loom.Agent.Backend.ClaudeCode do
     }
   end
 
+  @impl Backend
+  def installed?, do: match?({:ok, _}, executable())
+
   # The CLI's own list, as the Agent SDK's `supportedModels()` gets it: the
   # reply to an `initialize` control request, computed from the settings in
   # force. On Bedrock the `ANTHROPIC_DEFAULT_*_MODEL` settings pin what each

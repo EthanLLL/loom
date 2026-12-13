@@ -185,8 +185,23 @@ defmodule Loom.Agent.Session do
   """
   def delete(id), do: GenServer.call(via(id), :delete)
 
-  @doc "Session metadata without the transcript."
-  def info(id), do: GenServer.call(via(id), :info)
+  @doc """
+  Session metadata without the transcript: the header this session last
+  announced to the lobby, read from the registry, so it never waits on the
+  process (which may be busy in a backend call). nil when there is no such
+  session, or it has not finished starting.
+  """
+  def info(id) do
+    case Registry.lookup(Loom.Agent.Registry, id) do
+      [{_pid, %{} = meta}] -> meta
+      _ -> nil
+    end
+  end
+
+  @doc "`info/1` of every live session, in no order. See `Loom.Agent.list_sessions/0`."
+  def list do
+    Registry.select(Loom.Agent.Registry, [{{:_, :_, :"$1"}, [{:is_map, :"$1"}], [:"$1"]}])
+  end
 
   def topic(id), do: "agent:#{id}"
   def via(id), do: {:via, Registry, {Loom.Agent.Registry, id}}
@@ -354,7 +369,9 @@ defmodule Loom.Agent.Session do
                 Exception.message(error)
             )
 
-            {:ok, %{state | status: :idle}}
+            state = %{state | status: :idle}
+            announce(state)
+            {:ok, state}
         end
       else
         announce(state)
@@ -533,11 +550,10 @@ defmodule Loom.Agent.Session do
       }}, state}
   end
 
-  def handle_call(:info, _from, state), do: {:reply, meta(state), state}
-
   def handle_call(:delete, _from, state) do
     state = %{state | status: :deleting}
     write_meta(state)
+    index(meta(state))
     Phoenix.PubSub.broadcast(Loom.PubSub, Loom.Agent.lobby_topic(), {:agent_removed, state.id})
     {:stop, :normal, :ok, state}
   end
@@ -953,13 +969,18 @@ defmodule Loom.Agent.Session do
   # Not from `terminate/2`, which only writes. A session going away is announced
   # by `Loom.Agent.stop_session/1` as a removal, and a summary sent on the way
   # out would race it.
+  #
+  # The same header goes into this session's registry value, which is what
+  # `info/1` and the session list read: what they return is exactly what the
+  # lobby was last told, and reading it never waits on this process.
   defp announce(state) do
-    Phoenix.PubSub.broadcast(
-      Loom.PubSub,
-      Loom.Agent.lobby_topic(),
-      {:agent_summary, meta(state)}
-    )
+    meta = meta(state)
+    index(meta)
+    Phoenix.PubSub.broadcast(Loom.PubSub, Loom.Agent.lobby_topic(), {:agent_summary, meta})
   end
+
+  # Only the registered process can set its value, and its value goes with it.
+  defp index(meta), do: Registry.update_value(Loom.Agent.Registry, meta.id, fn _ -> meta end)
 
   defp write_meta(state) do
     base = %{

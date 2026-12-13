@@ -208,7 +208,9 @@ applied.
 - **Multiple devices.** A client joins `agent:<id>` with the last `seq` it saw
   and gets the gap. PubSub fans out; the channel holds no state.
 - **History beyond the window.** A session keeps its last 500 events; a
-  fuller transcript sets `truncated_before`. Older pages come by `history` on
+  fuller transcript sets `truncated_before`. A cold join (`since_seq` 0) gets
+  only the newest events within 256 KB, with `truncated_before` set to match,
+  so a slow line still gets in before the join times out. Older pages come by `history` on
   the agent channel (`before` or `from` a seq, 200 a page, at most 500), read
   from `events.jsonl` in the channel's own process, so the session holds none
   of them.

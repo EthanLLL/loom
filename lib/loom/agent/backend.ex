@@ -229,6 +229,14 @@ defmodule Loom.Agent.Backend do
   @callback models(profile :: String.t() | nil) :: [%{id: String.t(), label: String.t()}]
 
   @doc """
+  Whether this engine's CLI is on this machine. `Loom.Agent.Models` asks
+  before fetching lists, so a machine without, say, `agy` does not try to run
+  it. A module without it (a test stub) counts as installed.
+  """
+  @optional_callbacks installed?: 0
+  @callback installed?() :: boolean()
+
+  @doc """
   Use `model` from the next turn on; nil goes back to the engine's default.
 
   Only recorded here: the turn in flight, if any, finishes on the model it
@@ -270,6 +278,14 @@ defmodule Loom.Agent.Backend do
   def impl(kind) when kind in [:claude_code, :codex, :kiro, :antigravity] do
     configured = Application.get_env(:loom, Loom.Agent, [])[:backends] || %{}
     Map.get(configured, kind, default_impl(kind))
+  end
+
+  @doc "Whether `kind`'s engine is installed here; see the `installed?/0` callback."
+  @spec installed?(kind) :: boolean()
+  def installed?(kind) do
+    impl = impl(kind)
+    Code.ensure_loaded(impl)
+    not function_exported?(impl, :installed?, 0) or impl.installed?()
   end
 
   defp default_impl(:claude_code), do: Loom.Agent.Backend.ClaudeCode

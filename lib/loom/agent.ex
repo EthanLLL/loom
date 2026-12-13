@@ -148,12 +148,14 @@ defmodule Loom.Agent do
       else: :ok
   end
 
-  @doc "List metadata for all live sessions, oldest first."
+  @doc """
+  List metadata for all live sessions, oldest first. Read from the registry
+  (`Session.info/1`), never from the processes, so a session stuck in a backend
+  call neither slows the list down nor drops out of it.
+  """
   def list_sessions do
-    Loom.Agent.Registry
-    |> Registry.select([{{:"$1", :_, :_}, [], [:"$1"]}])
-    |> Enum.map(&safe_info/1)
-    |> Enum.reject(&(is_nil(&1) or &1.status == :deleting))
+    Session.list()
+    |> Enum.reject(&(&1.status == :deleting))
     |> Enum.sort_by(& &1.created_at)
   end
 
@@ -172,9 +174,8 @@ defmodule Loom.Agent do
   turn if not), which is what Claude Code needs: the next turn starts a fresh
   `claude --resume`, and the same for Kiro (`session/load` in a fresh
   `kiro-cli acp`) and Antigravity (`session/resume` in a fresh `agy acp`). Codex has one shared app-server, which restarts itself once
-  no codex turn is running. The model lists are fetched again too, so a
-  changed setting or profile reaches the picker without waiting for the next
-  scheduled fetch. Fire and forget: nothing waits on any of it.
+  no codex turn is running. The model lists are fetched again too: besides
+  boot, this is the only time they are (`Loom.Agent.Models`). Fire and forget: nothing waits on any of it.
   """
   def reload_backends do
     for {_, pid, _, _} <- DynamicSupervisor.which_children(Loom.Agent.SessionSupervisor),
@@ -216,10 +217,4 @@ defmodule Loom.Agent do
   or `{:error, message}`.
   """
   def turns_topic, do: "turns"
-
-  defp safe_info(id) do
-    Session.info(id)
-  catch
-    :exit, _ -> nil
-  end
 end

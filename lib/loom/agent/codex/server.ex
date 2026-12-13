@@ -184,11 +184,18 @@ defmodule Loom.Agent.Codex.Server do
   defp boot(state) do
     case spawn_port(state.exe) do
       {:ok, port} ->
+        # A new app-server has read its config afresh, so Codex's model lists
+        # are asked again (nothing at first boot, before `Models` is up; it
+        # fetches on its own then). After the handshake, which is sent first.
         # Nobody waits on the handshake; its one useful output is `codexHome`,
         # which tells us where the writer locks live. Better to read it than to
         # assume `~/.codex`.
-        %{state | port: port, backoff: 0}
-        |> send_request("initialize", client_info(), :initialized)
+        state =
+          %{state | port: port, backoff: 0}
+          |> send_request("initialize", client_info(), :initialized)
+
+        Loom.Agent.Models.refetch([:codex])
+        state
 
       {:error, reason} ->
         # Not fatal on purpose: loom runs fine without codex, and only sessions
