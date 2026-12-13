@@ -71,7 +71,7 @@ defmodule LoomWeb.Endpoint do
     only: LoomWeb.static_paths()
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
   # No multipart here: Plug writes every uploaded file to a temporary file as
   # it parses, before the router has checked anyone's token, and on a host
@@ -87,4 +87,13 @@ defmodule LoomWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
   plug LoomWeb.Router
+
+  # A canvas URL carries its credential in the path (`LoomWeb.CanvasController`),
+  # which the request log would keep for anyone reading the journal. A page's
+  # every asset is such a request, so they are not logged at all.
+  @doc false
+  def log_level(%Plug.Conn{path_info: [scope | _]}) when scope in ["canvas", "canvas-files"],
+    do: false
+
+  def log_level(_conn), do: :info
 end

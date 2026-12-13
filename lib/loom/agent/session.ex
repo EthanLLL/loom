@@ -574,8 +574,10 @@ defmodule Loom.Agent.Session do
     {:noreply, %{state | release_timer: nil}}
   end
 
+  # Idle long enough to let the CLI go, so idle long enough to compact the heap
+  # too: a long turn leaves garbage that would otherwise sit until the next.
   def handle_info(:release_backend, state) do
-    {:noreply, release_backend(state)}
+    {:noreply, release_backend(state), :hibernate}
   end
 
   def handle_info(:reload_backend, %{status: status} = state) when status in @busy do

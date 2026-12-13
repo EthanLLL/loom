@@ -37,6 +37,8 @@ defmodule LoomWeb.AgentOutputController do
   # compressed already.
   def zip(conn, %{"id" => id, "path" => parts}) do
     with true <- Agent.exists?(id),
+         # The bare `zip/` has no parts, and `Path.join([])` raises.
+         [_ | _] <- parts,
          rel = Path.join(parts),
          {:ok, dir} <- Output.resolve_dir(id, rel),
          [_ | _] = files <- Output.files_under(id, rel) do

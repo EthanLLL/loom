@@ -61,6 +61,8 @@ defmodule LoomWeb.SpaControllerTest do
       # The shell names fingerprinted assets, so a cached one would point at
       # files the next release no longer has.
       assert get_resp_header(conn, "cache-control") == ["no-cache"]
+      # Signed in through localStorage, so never inside another site's frame.
+      assert get_resp_header(conn, "content-security-policy") == ["frame-ancestors 'self'"]
     end
 
     test "an unknown path is a 404, not the app shell", %{conn: conn} do

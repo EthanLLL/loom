@@ -104,31 +104,45 @@ defmodule LoomWeb.AgentSessionController do
     })
   end
 
-  # PATCH /api/agents/:id with `directory` — file it elsewhere in the session
-  # list (`""` is the root). See `Loom.Agent.Directory`.
-  def update(conn, %{"id" => id, "directory" => directory}) do
+  # PATCH /api/agents/:id — one of the changes below.
+  def update(conn, %{"id" => id} = params) do
+    # The changes below call the session's process, and for an id with none
+    # that was an exit and a 500.
+    if Agent.exists?(id),
+      do: change(conn, params),
+      else: conn |> put_status(:not_found) |> json(%{error: "unknown session"})
+  end
+
+  # `directory` — file it elsewhere in the session list (`""` is the root). See
+  # `Loom.Agent.Directory`.
+  defp change(conn, %{"id" => id, "directory" => directory}) do
     case Agent.move(id, directory) do
       :ok -> json(conn, view(Agent.info(id)))
       {:error, reason} -> conn |> put_status(:unprocessable_entity) |> json(%{error: reason})
     end
   end
 
-  # PATCH /api/agents/:id with `model` — from the next turn on.
-  def update(conn, %{"id" => id, "model" => model}) do
+  # `model` — from the next turn on.
+  defp change(conn, %{"id" => id, "model" => model}) do
     case Agent.set_model(id, model) do
       :ok -> json(conn, view(Agent.info(id)))
       {:error, reason} -> conn |> put_status(:unprocessable_entity) |> json(%{error: reason})
     end
   end
 
-  # PATCH /api/agents/:id with `title` — rename. Local to loom; never pushed to
-  # the backend.
-  def update(conn, %{"id" => id, "title" => title}) do
+  # `title` — rename. Local to loom; never pushed to the backend.
+  defp change(conn, %{"id" => id, "title" => title}) do
     case Agent.rename(id, title) do
       :ok -> json(conn, view(Agent.info(id)))
       {:error, reason} -> conn |> put_status(:unprocessable_entity) |> json(%{error: reason})
     end
   end
+
+  defp change(conn, _params),
+    do:
+      conn
+      |> put_status(:unprocessable_entity)
+      |> json(%{error: "one of `directory`, `model` or `title` is required"})
 
   # DELETE /api/agents/:id — stop the session *and* discard its history.
   #

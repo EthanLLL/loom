@@ -23,6 +23,25 @@ defmodule Loom.AppsTest do
 
   defp uniq(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
 
+  test "an unreadable registry is moved aside and its apps' units are left alone" do
+    tmp = Path.join(System.tmp_dir!(), "loom-apps-bad-#{System.unique_integer([:positive])}")
+    units = Path.join(tmp, "units")
+    path = Path.join(tmp, "apps.json")
+    on_exit(fn -> File.rm_rf!(tmp) end)
+    File.mkdir_p!(units)
+    File.write!(path, "{not json")
+    File.write!(Path.join(units, "app-kept.service"), "[Service]")
+
+    name = :"apps_bad_#{System.unique_integer([:positive])}"
+    start_supervised!({Apps, name: name, path: path, units: units, systemd: false}, id: name)
+    assert Apps.list(name) == []
+
+    assert File.exists?(Path.join(units, "app-kept.service"))
+    refute File.exists?(path)
+    assert [aside] = Path.wildcard(path <> ".bad-*")
+    assert File.read!(aside) == "{not json"
+  end
+
   test "a new app goes last, titled by its name unless told", %{name: s} do
     a = page(uniq("a"))
     b = page(uniq("b"))

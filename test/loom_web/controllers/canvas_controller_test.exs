@@ -124,6 +124,14 @@ defmodule LoomWeb.CanvasControllerTest do
     assert get(conn, files <> URI.encode("截屏 1.png")).status == 404
   end
 
+  test "its URLs, credential and all, stay out of the request log" do
+    for path <- [["canvas", "a_1", "tok", "x.html"], ["canvas-files", "a_1", "tok", "y.png"]] do
+      refute LoomWeb.Endpoint.log_level(%Plug.Conn{path_info: path})
+    end
+
+    assert LoomWeb.Endpoint.log_level(%Plug.Conn{path_info: ["api", "agents"]}) == :info
+  end
+
   test "the bare prefix is a 404, not a crash", %{conn: conn, base: base} do
     assert get(conn, base).status == 404
   end

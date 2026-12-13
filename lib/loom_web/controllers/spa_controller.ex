@@ -18,6 +18,10 @@ defmodule LoomWeb.SpaController do
       # The shell is tiny and names fingerprinted assets, so it must never be
       # cached: a stale one points at files the new release no longer has.
       |> put_resp_header("cache-control", "no-cache")
+      # Not inside another site's frame: signed in through localStorage, an
+      # embedded Loom is a live one, and a page laid over it could have the
+      # user click "delete" unawares.
+      |> put_resp_header("content-security-policy", "frame-ancestors 'self'")
       |> send_file(200, path)
     else
       # Running without a built frontend — `mix phx.server` during development,

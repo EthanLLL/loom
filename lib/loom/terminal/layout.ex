@@ -41,12 +41,14 @@ defmodule Loom.Terminal.Layout do
     {:reply, :ok, normalized}
   end
 
-  defp normalize_tabs(tabs) do
-    Enum.map(tabs, fn tab ->
-      %{
-        id: tab["id"] || tab[:id],
-        panes: tab["panes"] || tab[:panes] || []
-      }
-    end)
+  # What a client sent is kept only as far as it has the right shape: a
+  # malformed layout crashed this process.
+  defp normalize_tabs(tabs) when is_list(tabs) do
+    for tab <- tabs, is_map(tab) do
+      panes = tab["panes"] || tab[:panes] || []
+      %{id: tab["id"] || tab[:id], panes: if(is_list(panes), do: panes, else: [])}
+    end
   end
+
+  defp normalize_tabs(_tabs), do: []
 end

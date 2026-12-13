@@ -15,6 +15,12 @@ defmodule Loom.Push do
     `Loom.Agent.turns_topic/0` when a turn completes or fails (not on a stop:
     whoever stopped it knows). Every subscription gets
     the session's title and the start of the last reply, or the error.
+  - **Bound to the login that made it.** A device signed out (or a login
+    left unused past `Loom.Auth`'s idle limit) loses its subscription with
+    it: `Loom.Auth` says so on `Loom.Auth.logins_topic/0`. Otherwise a phone
+    removed from Settings kept showing session titles and replies on its
+    lock screen. One subscribed before this has no login until its next
+    start, when the app subscribes again.
   - **Not to a device that is looking.** A device showing a session says so on
     the lobby channel (`watching/3`), and gets nothing for that session while
     it is. Held only in memory, against the channel's pid: a device that drops
@@ -54,11 +60,15 @@ defmodule Loom.Push do
   `%{"apns" => %{"token" =>, "topic" =>, "sandbox" =>}}` with its device token
   (hex), bundle id and whether it is a development build. With `test: true` it
   is sent a notification at once, so turning them on shows they work.
-  `{:ok, endpoint}`, the device's name from now on.
+  `login:` is the `Loom.Auth` login it belongs to. `{:ok, endpoint}`, the
+  device's name from now on.
   """
   def subscribe(subscription, origin, opts \\ [], server \\ @name),
     do:
-      GenServer.call(server, {:subscribe, subscription, origin, Keyword.get(opts, :test, false)})
+      GenServer.call(
+        server,
+        {:subscribe, subscription, origin, Keyword.get(opts, :test, false), opts[:login]}
+      )
 
   @doc "Forget a subscription, by its endpoint."
   def unsubscribe(endpoint, server \\ @name), do: GenServer.call(server, {:unsubscribe, endpoint})
@@ -94,6 +104,7 @@ defmodule Loom.Push do
 
     state = if keys, do: state, else: save(%{state | keys: WebPush.generate_keys()})
     Phoenix.PubSub.subscribe(Loom.PubSub, Loom.Agent.turns_topic())
+    Phoenix.PubSub.subscribe(Loom.PubSub, Loom.Auth.logins_topic())
     {:ok, state}
   end
 
@@ -102,11 +113,12 @@ defmodule Loom.Push do
 
   def handle_call(:list, _from, state), do: {:reply, Map.values(state.subs), state}
 
-  def handle_call({:subscribe, subscription, origin, test}, _from, state) do
+  def handle_call({:subscribe, subscription, origin, test, login}, _from, state) do
     case parse(subscription, origin) do
       {:ok, sub} ->
         known = Map.get(state.subs, sub.endpoint, %{})
         sub = Map.merge(sub, %{created_at: known[:created_at] || now_iso()})
+        sub = if is_binary(login), do: Map.put(sub, :login, login), else: sub
         state = save(put_in(state.subs[sub.endpoint], sub))
 
         if test do
@@ -156,6 +168,11 @@ defmodule Loom.Push do
     end
 
     {:noreply, state}
+  end
+
+  def handle_info({:login_gone, login}, state) do
+    gone = for {endpoint, %{login: ^login}} <- state.subs, do: endpoint
+    {:noreply, Enum.reduce(gone, state, &drop(&2, &1))}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
@@ -302,7 +319,10 @@ defmodule Loom.Push do
       subs =
         for sub <- data["subscriptions"] || [], is_binary(sub["endpoint"]), into: %{} do
           {sub["endpoint"],
-           Map.new(~w(endpoint p256dh auth topic origin created_at)a, &{&1, sub[to_string(&1)]})
+           Map.new(
+             ~w(endpoint p256dh auth topic origin created_at login)a,
+             &{&1, sub[to_string(&1)]}
+           )
            |> Map.reject(fn {_, v} -> is_nil(v) end)}
         end
 

@@ -68,6 +68,10 @@ defmodule LoomWeb.AgentOutputControllerTest do
   end
 
   describe "a directory as a zip" do
+    test "the bare prefix names no directory: a 404, not a crash", %{authed: conn, id: id} do
+      assert get(conn, "/api/agents/#{id}/zip/").status == 404
+    end
+
     test "holds the directory's files under its own name", %{authed: conn, id: id} do
       dir = Path.join(Store.output_dir(id), "manga")
       File.mkdir_p!(Path.join(dir, "images"))

@@ -137,6 +137,12 @@ defmodule Loom.Auth do
 
   def revoke(id, server \\ @name), do: GenServer.call(server, {:revoke, id})
 
+  @doc """
+  Where a login that is gone (removed, or unused for `@idle_days`) is told as
+  `{:login_gone, id}`, for what was bound to it (`Loom.Push`).
+  """
+  def logins_topic, do: "auth:logins"
+
   @doc "A token for a new login, as a sign-in would make. For tests and tools."
   def mint_token(name \\ "test", server \\ @name),
     do: GenServer.call(server, {:mint, %{name: name, ip: nil}, "password"})
@@ -168,6 +174,7 @@ defmodule Loom.Auth do
 
         cond do
           now - seen > @idle_days * 86_400 ->
+            gone(id)
             {:reply, {:error, :expired}, save(%{state | logins: Map.delete(state.logins, id)})}
 
           now - seen >= @touch_every ->
@@ -332,6 +339,7 @@ defmodule Loom.Auth do
   end
 
   def handle_call({:revoke, id}, _from, state) do
+    gone(id)
     {:reply, :ok, save(%{state | logins: Map.delete(state.logins, id)})}
   end
 
@@ -500,4 +508,6 @@ defmodule Loom.Auth do
     File.rename!(tmp, state.path)
     state
   end
+
+  defp gone(id), do: Phoenix.PubSub.broadcast(Loom.PubSub, logins_topic(), {:login_gone, id})
 end

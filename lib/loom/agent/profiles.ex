@@ -68,12 +68,16 @@ defmodule Loom.Agent.Profiles do
   @doc "The file for `backend`'s profile `name`, if it exists."
   @spec path(atom(), String.t()) :: {:ok, Path.t()} | {:error, String.t()}
   def path(backend, name) when backend in @backends do
-    file = Path.join(dir(backend), name <> ".json")
+    # Checked before it is joined into a path: a name that is not a string
+    # (JSON can send anything) raised there.
+    if valid_name?(name) do
+      file = Path.join(dir(backend), name <> ".json")
 
-    cond do
-      not valid_name?(name) -> {:error, "invalid profile name #{inspect(name)}"}
-      File.regular?(file) -> {:ok, file}
-      true -> {:error, "profile #{name} not found in #{dir(backend)}"}
+      if File.regular?(file),
+        do: {:ok, file},
+        else: {:error, "profile #{name} not found in #{dir(backend)}"}
+    else
+      {:error, "invalid profile name #{inspect(name)}"}
     end
   end
 

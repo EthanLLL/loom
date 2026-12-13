@@ -132,15 +132,24 @@ defmodule Loom.Apps do
 
     systemd = Keyword.get(opts, :systemd, config(:systemd) != false)
 
+    {apps, readable?} =
+      case load(path) do
+        {:ok, apps} -> {apps, true}
+        :unreadable -> {[], false}
+      end
+
     state = %{
       path: path,
       caddy: Path.join(Path.dirname(path), "caddy.json"),
-      apps: Map.new(load(path), &{&1.name, &1}),
+      apps: Map.new(apps, &{&1.name, &1}),
       systemd: systemd,
       units: Keyword.get(opts, :units, config(:units) || units_dir(systemd, path))
     }
 
-    {:ok, state, {:continue, :sync}}
+    # A registry that cannot be read is not an empty one: syncing to it would
+    # remove every app's units and serve none of them. They are left running
+    # as they are, with the old Caddy config, until the file is put right.
+    if readable?, do: {:ok, state, {:continue, :sync}}, else: {:ok, state}
   end
 
   # Without systemd (a dev server beside the real loom) the units are written
@@ -856,17 +865,22 @@ defmodule Loom.Apps do
   defp load(path) do
     with {:ok, body} <- File.read(path),
          {:ok, %{"apps" => apps}} <- Jason.decode(body) do
-      for a <- apps, is_map(a), is_binary(a["name"]) do
-        app = Map.new(@persisted, &{&1, a[to_string(&1)]})
-        %{app | proxy: app.proxy || "api"}
-      end
+      {:ok,
+       for a <- apps, is_map(a), is_binary(a["name"]) do
+         app = Map.new(@persisted, &{&1, a[to_string(&1)]})
+         %{app | proxy: app.proxy || "api"}
+       end}
     else
       {:error, :enoent} ->
-        []
+        {:ok, []}
 
       other ->
-        Logger.error("apps: cannot read #{path}: #{inspect(other)}")
-        []
+        # Aside, as `Loom.Auth` and `Loom.Push` do, so a later save does not
+        # write an empty registry over the only copy.
+        aside = "#{path}.bad-#{System.os_time(:second)}"
+        File.rename(path, aside)
+        Logger.error("apps: cannot read #{path} (#{inspect(other)}); moved it to #{aside}")
+        :unreadable
     end
   end
 

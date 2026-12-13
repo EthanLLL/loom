@@ -57,6 +57,15 @@ defmodule LoomWeb.TerminalChannelTest do
     assert out =~ "hello-from-loom"
   end
 
+  test "a resize it cannot use is ignored, and the shell lives on" do
+    socket = join_terminal("test-#{System.unique_integer([:positive])}")
+    push(socket, "resize", %{"cols" => "wide", "rows" => nil})
+    push(socket, "resize", %{"cols" => 0, "rows" => 24})
+    push_input(socket, "echo still-here\n")
+
+    assert {:ok, _} = await_output("still-here")
+  end
+
   test "a shell that exits tells the client the terminal is closed" do
     socket = join_terminal("test-#{System.unique_integer([:positive])}")
     push_input(socket, "exit\n")

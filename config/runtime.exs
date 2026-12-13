@@ -61,18 +61,24 @@ config :loom, Loom.Agent,
 # Notifications for an iPhone app of one's own, through Apple (Loom.Push.APNs):
 # the team's APNs key (a .p8 from the developer account; a file, as it is a
 # private key), its id, and the team's. Unset, only Web Push is offered.
-config :loom, Loom.Push.APNs,
-  key_file: System.get_env("LOOM_APNS_KEY_FILE"),
-  key_id: System.get_env("LOOM_APNS_KEY_ID"),
-  team_id: System.get_env("LOOM_APNS_TEAM_ID")
+# Not under test, which must not reach Apple or AWS with a real key whatever
+# the shell it runs in has set (tests configure their own).
+if config_env() != :test do
+  config :loom, Loom.Push.APNs,
+    key_file: System.get_env("LOOM_APNS_KEY_FILE"),
+    key_id: System.get_env("LOOM_APNS_KEY_ID"),
+    team_id: System.get_env("LOOM_APNS_TEAM_ID")
+end
 
 # A TURN relay for Connect lines no direct path is found for (Loom.Turn):
 # Kinesis Video Streams' TURN, through the signaling channel with this ARN,
 # with the credentials of this AWS profile (or the AWS_* variables). Unset,
 # such a line goes round by Loom.
-config :loom, Loom.Turn,
-  kvs_channel: System.get_env("LOOM_TURN_KVS_CHANNEL"),
-  aws_profile: System.get_env("LOOM_TURN_AWS_PROFILE")
+if config_env() != :test do
+  config :loom, Loom.Turn,
+    kvs_channel: System.get_env("LOOM_TURN_KVS_CHANNEL"),
+    aws_profile: System.get_env("LOOM_TURN_AWS_PROFILE")
+end
 
 # The same app's id (`<team id>.<bundle id>`), named in
 # /.well-known/apple-app-site-association so it may use this Loom's passkeys

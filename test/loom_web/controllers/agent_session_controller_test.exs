@@ -40,6 +40,21 @@ defmodule LoomWeb.AgentSessionControllerTest do
     {:ok, conn: conn}
   end
 
+  describe "input it cannot use is refused, not a 500" do
+    test "a change to a session that does not exist", %{conn: conn} do
+      assert patch(conn, ~p"/api/agents/a_nope", %{title: "x"}).status == 404
+    end
+
+    test "a change naming nothing it knows", %{conn: conn} do
+      id = json_response(post(conn, ~p"/api/agents", %{backend: "claude_code"}), 201)["id"]
+      assert patch(conn, ~p"/api/agents/#{id}", %{colour: "red"}).status == 422
+    end
+
+    test "a profile that is not a string", %{conn: conn} do
+      assert post(conn, ~p"/api/agents", %{backend: "claude_code", profile: 7}).status == 422
+    end
+  end
+
   describe "POST /api/agents" do
     test "creates a session bound to the requested backend", %{conn: conn} do
       conn = post(conn, ~p"/api/agents", %{backend: "claude_code"})

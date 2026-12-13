@@ -51,10 +51,14 @@ defmodule LoomWeb.TerminalChannel do
     {:noreply, socket}
   end
 
-  def handle_in("resize", %{"cols" => cols, "rows" => rows}, socket) do
+  def handle_in("resize", %{"cols" => cols, "rows" => rows}, socket)
+      when is_integer(cols) and is_integer(rows) and cols in 1..2000 and rows in 1..2000 do
     Terminal.resize(socket.assigns.session_id, self(), cols, rows)
     {:noreply, socket}
   end
+
+  # Anything else would crash the terminal's process, and its shell with it.
+  def handle_in("resize", _payload, socket), do: {:noreply, socket}
 
   # PTY output → push as binary to the browser.
   @impl true

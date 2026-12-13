@@ -29,6 +29,34 @@ defmodule Loom.PushTest do
     send(pid, {:turn_ended, id, %{title: "周报", outcome: outcome}})
   end
 
+  test "a login that is gone takes its subscriptions with it, and only its own", %{
+    server: server,
+    pid: pid,
+    path: path
+  } do
+    {:ok, _} = Push.subscribe(subscription(1), "https://loom.example", [login: "L1"], server)
+    {:ok, _} = Push.subscribe(subscription(2), "https://loom.example", [login: "L2"], server)
+    {:ok, _} = Push.subscribe(subscription(3), "https://loom.example", [], server)
+
+    # What `Loom.Auth` broadcasts on a revoke or an expiry.
+    send(pid, {:login_gone, "L1"})
+
+    assert server |> Push.list() |> Enum.map(& &1.endpoint) |> Enum.sort() ==
+             ["https://push.example/2", "https://push.example/3"]
+
+    # Kept across a restart.
+    assert %{"subscriptions" => subs} = path |> File.read!() |> Jason.decode!()
+    assert Enum.find(subs, &(&1["endpoint"] == "https://push.example/2"))["login"] == "L2"
+  end
+
+  test "Loom.Auth announces a revoked login where Push listens" do
+    Phoenix.PubSub.subscribe(Loom.PubSub, Loom.Auth.logins_topic())
+    token = Loom.Auth.mint_token()
+    {:ok, login} = Loom.Auth.verify_token(token)
+    :ok = Loom.Auth.revoke(login)
+    assert_receive {:login_gone, ^login}
+  end
+
   test "makes a key pair once and keeps it", %{server: server, path: path} do
     key = Push.public_key(server)
     assert byte_size(Loom.Push.WebPush.decode!(key)) == 65

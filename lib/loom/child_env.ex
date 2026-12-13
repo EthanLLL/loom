@@ -25,12 +25,16 @@ defmodule Loom.ChildEnv do
   @oom_score_adj 500
 
   # Read by loom itself (config/runtime.exs and the release scripts); nothing a
-  # child process needs.
+  # child process needs. Every `LOOM_*` goes too, but for `@kept`: a list of
+  # names fell behind each new setting (APNs, TURN, apps), and a `mix test`
+  # run from a session then used the real TURN credentials.
   @loom_vars ~w(
-    SECRET_KEY_BASE LOOM_PASSWORD PHX_SERVER PHX_HOST PORT
-    LOOM_BIND LOOM_HOME LOOM_CLAUDE_CLI LOOM_CODEX_CLI LOOM_KIRO_CLI LOOM_AGY_CLI LOOM_WORKSPACE
+    SECRET_KEY_BASE PHX_SERVER PHX_HOST PORT
     BINDIR ROOTDIR EMU PROGNAME
   )
+
+  # How the skills find `bin/loom`: `$(dirname "$LOOM_ENV_FILE")`.
+  @kept ~w(LOOM_ENV_FILE)
 
   @doc "The child environment as a map, for APIs that take a whole environment."
   def map(env \\ System.get_env()) do
@@ -79,7 +83,10 @@ defmodule Loom.ChildEnv do
     end
   end
 
-  defp loom_var?(name), do: name in @loom_vars or String.starts_with?(name, "RELEASE_")
+  defp loom_var?(name) do
+    name in @loom_vars or String.starts_with?(name, "RELEASE_") or
+      (String.starts_with?(name, "LOOM_") and name not in @kept)
+  end
 
   defp clean_path(env, nil), do: env
 

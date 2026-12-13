@@ -16,7 +16,10 @@ defmodule LoomWeb.PushController do
   def show(conn, _params), do: json(conn, %{key: Loom.Push.public_key()})
 
   def create(conn, %{"subscription" => subscription, "origin" => origin} = params) do
-    case Loom.Push.subscribe(subscription, origin, test: params["test"] == true) do
+    case Loom.Push.subscribe(subscription, origin,
+           test: params["test"] == true,
+           login: conn.assigns.login
+         ) do
       {:ok, endpoint} -> json(conn, %{endpoint: endpoint})
       {:error, :invalid} -> conn |> put_status(422) |> json(%{error: "invalid subscription"})
     end
