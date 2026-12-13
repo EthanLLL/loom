@@ -44,12 +44,14 @@ defmodule LoomWeb.CanvasControllerTest do
     File.write!(Path.join(out, "clip.mp4"), "0123456789")
     File.write!(Path.join(out, "deck.PDF"), "%PDF-1.7")
 
-    authed = put_req_header(conn, "authorization", "Bearer " <> Loom.Auth.mint_token())
+    token = Loom.Auth.mint_token()
+    {:ok, login} = Loom.Auth.verify_token(token)
+    authed = put_req_header(conn, "authorization", "Bearer " <> token)
     File.mkdir_p!(Store.files_dir(id))
     File.write!(Path.join(Store.files_dir(id), "截屏 1.png"), "shot")
 
     resp = json_response(post(authed, "/api/agents/#{id}/canvas"), 200)
-    {:ok, conn: conn, id: id, base: resp["base"], files: resp["files"]}
+    {:ok, conn: conn, id: id, base: resp["base"], files: resp["files"], login: login}
   end
 
   test "the prefix needs the token to get", %{conn: conn, id: id, base: base} do
@@ -108,6 +110,22 @@ defmodule LoomWeb.CanvasControllerTest do
     [_, "canvas", _id, token, _] = String.split(base, "/")
     assert get(conn, "/canvas/#{other}/#{token}/x.txt").status == 404
     assert get(conn, "/canvas/#{other}/forged/x.txt").status == 404
+  end
+
+  test "signing the device out ends its canvas", %{
+    conn: conn,
+    base: base,
+    files: files,
+    login: login
+  } do
+    assert get(conn, base <> "gallery/").status == 200
+    :ok = Loom.Auth.revoke(login)
+    assert get(conn, base <> "gallery/").status == 404
+    assert get(conn, files <> URI.encode("截屏 1.png")).status == 404
+  end
+
+  test "the bare prefix is a 404, not a crash", %{conn: conn, base: base} do
+    assert get(conn, base).status == 404
   end
 
   test "will not leave the output directory", %{conn: conn, base: base} do

@@ -16,7 +16,8 @@ defmodule LoomWeb.DevicePortSocket do
   @open_timeout 10_000
 
   @impl true
-  def init({channel, port}) do
+  def init({channel, port, login}) do
+    LoomWeb.SignedOut.watch(login)
     id = Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
     Process.monitor(channel)
     send(channel, {:node_send, self(), id, "tcp_open", %{"port" => port}})
@@ -54,6 +55,9 @@ defmodule LoomWeb.DevicePortSocket do
 
   def handle_info(:open_timeout, %{opened: false} = state),
     do: close(state, "the device did not answer; its loom-node may need updating")
+
+  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+    do: {:stop, :normal, LoomWeb.SignedOut.close(), state}
 
   def handle_info(_, state), do: {:ok, state}
 

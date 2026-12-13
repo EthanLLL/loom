@@ -7,11 +7,11 @@ defmodule LoomWeb.BrowserController do
 
   def vnc(conn, params) do
     case Loom.Auth.verify_token(params["token"]) do
-      {:ok, _login} ->
+      {:ok, login} ->
         # A screen that doesn't change sends nothing, and noVNC doesn't ping, so
         # the idle limit is long; a dropped connection ends it either way.
         conn
-        |> WebSockAdapter.upgrade(LoomWeb.VncSocket, nil,
+        |> WebSockAdapter.upgrade(LoomWeb.VncSocket, login,
           timeout: :timer.hours(4),
           compress: true
         )

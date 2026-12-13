@@ -20,11 +20,9 @@ within the turn, so nothing is left waiting.
 ```sh
 B="$(dirname "$LOOM_ENV_FILE")/_build/prod/rel/loom/bin/loom"
 $B rpc "$(cat <<'EOF'
-id = "a_" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
-{:ok, _} = Loom.Agent.start_session(id, backend: :claude_code, title: "Short title")
-IO.inspect({id, Loom.Agent.submit(id, ~S"""
+IO.inspect(Loom.Agent.new_session("Short title", ~S"""
 The task, written to stand on its own.
-""")})
+""", backend: :claude_code))                                # {:ok, "a_…"}
 EOF
 )"
 $B rpc 'IO.inspect(Loom.Agent.info("a_xxx").status)'       # :idle, :starting or :running
@@ -33,7 +31,10 @@ IO.puts(ev |> Enum.filter(&(&1.kind == :assistant_text)) |> List.last() |> then(
 ```
 
 - `backend:` is `:claude_code`, `:codex`, `:kiro` or `:antigravity`, fixed for
-  the session's life.
+  the session's life. `model:` picks the model for the first turn (an id from
+  `Loom.Agent.models(backend)`, e.g. `"fable"`); leave it out for the default.
+  Use `new_session`, not `start_session` + `submit`: `start_session` ignores
+  `model:`, so the first turn would run on the default.
 - The new session knows nothing of this conversation: put the goal, inputs,
   paths, constraints and what "done" means in the prompt, and say where to
   write results (a file both can read beats parsing replies).

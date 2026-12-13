@@ -49,6 +49,17 @@ defmodule Loom.Agent.OutputTest do
       assert Output.snapshot(id) == %{}
     end
 
+    test "does not walk into a symlinked directory", %{id: id, dir: dir, data_dir: data_dir} do
+      # `Path.wildcard`'s `**` did, and a link to `~` or `/` held the session
+      # (and, at boot, every session after it) for as long as the walk took.
+      outside = Path.join(data_dir, "elsewhere")
+      put(outside, "deep/file.txt")
+      File.ln_s!(outside, Path.join(dir, "project"))
+      put(dir, "real.txt")
+
+      assert Map.keys(Output.snapshot(id)) == ["real.txt"]
+    end
+
     test "reports new and changed files, not unchanged or deleted ones" do
       before = %{"same" => {1, 10}, "changed" => {1, 10}, "gone" => {1, 10}}
       now = %{"same" => {1, 10}, "changed" => {2, 11}, "new.csv" => {5, 12}}

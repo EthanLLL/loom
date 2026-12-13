@@ -31,7 +31,13 @@ defmodule Loom.Agent.Output do
 
   # One turn producing more than this is a build directory dumped in by mistake,
   # not a set of deliverables. The card names the first ones and says so.
+  require Logger
+
   @max_listed 50
+
+  # Enough for any deliverable; a directory past it is something else (a
+  # checkout, a dataset) and is listed only this far.
+  @max_files 10_000
 
   @doc "Make sure the directory exists, so the agent can write straight into it."
   def ensure_dir(session_id) do
@@ -49,20 +55,50 @@ defmodule Loom.Agent.Output do
   def snapshot(session_id) do
     dir = Store.output_dir(session_id)
 
-    Path.join(dir, "**")
-    |> Path.wildcard()
-    |> Enum.flat_map(fn path ->
-      rel = Path.relative_to(path, dir)
+    dir
+    |> walk("", {%{}, 0})
+    |> elem(0)
+  end
 
-      with false <- hidden?(rel),
-           {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}} <-
-             File.lstat(path, time: :posix) do
-        [{rel, {size, mtime}}]
-      else
-        _ -> []
+  # Regular files under `dir/rel`, depth first. Not `Path.wildcard/1`: its `**`
+  # follows symlinked directories, and one link to `~` or `/` in `output/` had
+  # the session stuck here at every turn's end, and at boot, in `init`, every
+  # session restored after it. Nothing is followed, and the walk stops at
+  # `@max_files` however much is there.
+  defp walk(dir, rel, {acc, count}) do
+    case File.ls(Path.join(dir, rel)) do
+      {:ok, names} ->
+        names
+        |> Enum.sort()
+        |> Enum.reduce_while({acc, count}, fn name, {acc, count} ->
+          if count >= @max_files do
+            Logger.warning("Output: #{dir} has over #{@max_files} files; listing the first")
+            {:halt, {acc, count}}
+          else
+            {:cont, visit(dir, Path.join(rel, name), name, {acc, count})}
+          end
+        end)
+
+      {:error, _} ->
+        {acc, count}
+    end
+  end
+
+  defp visit(dir, rel, name, {acc, count}) do
+    if hidden?(name) do
+      {acc, count}
+    else
+      case File.lstat(Path.join(dir, rel), time: :posix) do
+        {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}} ->
+          {Map.put(acc, rel, {size, mtime}), count + 1}
+
+        {:ok, %File.Stat{type: :directory}} ->
+          walk(dir, rel, {acc, count})
+
+        _ ->
+          {acc, count}
       end
-    end)
-    |> Map.new()
+    end
   end
 
   @doc """

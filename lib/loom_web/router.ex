@@ -12,6 +12,12 @@ defmodule LoomWeb.Router do
   pipeline :authed_api do
     plug :accepts, ["json"]
     plug LoomWeb.Plugs.RequireAuth
+
+    # Uploads, only once the token checks out (see the endpoint). The limit is
+    # per request and covers a whole drop of files; `Loom.Agent.Files`
+    # enforces the real per-file cap and reports it properly, while exceeding
+    # this one is a bare 413 from Plug.
+    plug Plug.Parsers, parsers: [{:multipart, length: 120_000_000}], pass: ["*/*"]
   end
 
   scope "/api", LoomWeb do

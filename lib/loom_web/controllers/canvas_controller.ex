@@ -54,7 +54,8 @@ defmodule LoomWeb.CanvasController do
   # POST /api/agents/:id/canvas — the prefix this session's canvas is served under.
   def token(conn, %{"id" => id}) do
     if Agent.exists?(id) do
-      token = Phoenix.Token.sign(LoomWeb.Endpoint, @salt, id)
+      # Names the login, so that signing the device out ends its canvas too.
+      token = Phoenix.Token.sign(LoomWeb.Endpoint, @salt, %{s: id, l: conn.assigns.login})
       json(conn, %{base: "/canvas/#{id}/#{token}/", files: "/canvas-files/#{id}/#{token}/"})
     else
       conn |> put_status(:not_found) |> json(%{error: "unknown session"})
@@ -63,9 +64,14 @@ defmodule LoomWeb.CanvasController do
 
   # GET /canvas/:id/:token/*path
   def show(conn, %{"id" => id, "token" => token} = params) do
-    rel = Path.join(Map.get(params, "path", []))
+    # The bare prefix has no path at all, and `Path.join([])` raises.
+    rel =
+      case Map.get(params, "path", []) do
+        [] -> ""
+        parts -> Path.join(parts)
+      end
 
-    with {:ok, ^id} <- Phoenix.Token.verify(LoomWeb.Endpoint, @salt, token, max_age: @max_age),
+    with {:ok, ^id} <- session_of(token),
          {:ok, path} <- locate(id, rel) do
       conn
       |> sandboxed(path)
@@ -80,7 +86,7 @@ defmodule LoomWeb.CanvasController do
   # GET /canvas-files/:id/:token/:name — one attachment, checked the way a
   # submit checks it: a regular file inside this session's own `files/`.
   def attachment(conn, %{"id" => id, "token" => token, "name" => name}) do
-    with {:ok, ^id} <- Phoenix.Token.verify(LoomWeb.Endpoint, @salt, token, max_age: @max_age),
+    with {:ok, ^id} <- session_of(token),
          {:ok, [file]} <- Files.verify(id, [Path.join(Store.files_dir(id), name)]) do
       conn
       |> sandboxed(file.path)
@@ -89,6 +95,21 @@ defmodule LoomWeb.CanvasController do
     else
       _ ->
         conn |> sandboxed() |> put_resp_content_type("text/plain") |> send_resp(404, "not found")
+    end
+  end
+
+  defp session_of(token) do
+    case Phoenix.Token.verify(LoomWeb.Endpoint, @salt, token, max_age: @max_age) do
+      {:ok, %{s: id, l: login}} ->
+        with {:ok, _} <- Loom.Auth.active(login), do: {:ok, id}
+
+      # Signed before tokens named their login; none is valid a day after the
+      # release that added this, and the clause can go.
+      {:ok, id} when is_binary(id) ->
+        {:ok, id}
+
+      _ ->
+        :error
     end
   end
 

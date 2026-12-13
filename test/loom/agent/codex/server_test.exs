@@ -33,6 +33,15 @@ defmodule Loom.Agent.Codex.ServerTest do
     assert Server.interrupt("some-thread", "some-turn") == {:error, :server_down}
   end
 
+  test "a session resumed while the server is down still comes up, and says so on its next turn" do
+    # Failing here used to fail the session's `init`: at boot it vanished from
+    # the list, and after a crash its restarts used up the supervisor's and
+    # took every other session down with it.
+    meta = %{codex_thread_id: "some-thread", codex_cwd: "/tmp"}
+    assert {:ok, %{stale?: true} = handle} = Loom.Agent.Backend.Codex.resume("a_x", meta)
+    assert {:error, _reason} = Loom.Agent.Backend.Codex.run_turn(handle, "hello")
+  end
+
   test "releasing a thread is still safe with no server" do
     # Teardown runs on paths where the server may already be gone; it must not
     # crash the session that is shutting down.

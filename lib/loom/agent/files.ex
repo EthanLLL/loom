@@ -77,7 +77,7 @@ defmodule Loom.Agent.Files do
     |> Enum.reduce_while({:ok, []}, fn raw, {:ok, acc} ->
       path = raw |> to_string() |> Path.expand()
 
-      if String.starts_with?(path, dir <> "/") and File.regular?(path) do
+      if String.starts_with?(path, dir <> "/") and attachment?(path, dir) do
         {:cont, {:ok, [describe(path) | acc]}}
       else
         {:halt, {:error, {:not_an_attachment, to_string(raw)}}}
@@ -87,6 +87,22 @@ defmodule Loom.Agent.Files do
       {:ok, files} -> {:ok, Enum.reverse(files)}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  # A regular file, reached without a symlink anywhere below `files/`, the rule
+  # `Loom.Agent.Output.resolve/2` applies. `File.regular?/1` follows links, so
+  # a link an agent left here served whatever it pointed at, through the
+  # canvas's token as well as the API.
+  defp attachment?(path, dir) do
+    path
+    |> Path.relative_to(dir)
+    |> Path.split()
+    |> Enum.scan(dir, &Path.join(&2, &1))
+    |> Enum.map(&File.lstat/1)
+    |> then(fn stats ->
+      Enum.all?(stats, &match?({:ok, %File.Stat{type: t}} when t != :symlink, &1)) and
+        match?({:ok, %File.Stat{type: :regular}}, List.last(stats))
+    end)
   end
 
   @doc """

@@ -84,6 +84,24 @@ defmodule Loom.AuthTest do
     assert {:error, :locked} = Auth.password_login("test-password", nil, @info, s)
   end
 
+  test "the lock is per address: five tries from one do not lock out another", %{server: s} do
+    # Otherwise anyone (or any web page, through its visitors' browsers) could
+    # keep everyone out of the password way in with five tries a quarter hour.
+    for _ <- 1..5, do: Auth.password_login("nope", nil, @info, s)
+    elsewhere = %{@info | ip: "198.51.100.9"}
+    assert {:ok, _token} = Auth.password_login("test-password", nil, elsewhere, s)
+    assert {:error, :locked} = Auth.password_login("test-password", nil, @info, s)
+  end
+
+  test "failures from everywhere together still lock it for all", %{server: s} do
+    for n <- 1..100 do
+      Auth.password_login("nope", nil, %{@info | ip: "198.51.100.#{n}"}, s)
+    end
+
+    assert {:error, :locked} =
+             Auth.password_login("test-password", nil, %{@info | ip: "192.0.2.1"}, s)
+  end
+
   test "a token from before logins works until an authenticator is set up", %{server: s} do
     legacy = Phoenix.Token.sign(LoomWeb.Endpoint, "loom auth token", %{ok: true})
     assert {:ok, :legacy} = Auth.verify_token(legacy, s)

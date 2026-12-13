@@ -14,7 +14,9 @@ defmodule LoomWeb.VncSocket do
   @port 5900
 
   @impl true
-  def init(_) do
+  def init(login) do
+    LoomWeb.SignedOut.watch(login)
+
     case :gen_tcp.connect({127, 0, 0, 1}, @port, [:binary, active: :once, nodelay: true], 3_000) do
       {:ok, vnc} -> {:ok, vnc}
       {:error, reason} -> {:stop, {:shutdown, reason}, {1011, "the browser is not running"}, nil}
@@ -39,6 +41,10 @@ defmodule LoomWeb.VncSocket do
 
   def handle_info({:tcp_closed, vnc}, vnc), do: {:stop, :normal, vnc}
   def handle_info({:tcp_error, vnc, _}, vnc), do: {:stop, :normal, vnc}
+
+  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, vnc),
+    do: {:stop, :normal, LoomWeb.SignedOut.close(), vnc}
+
   def handle_info(_, vnc), do: {:ok, vnc}
 
   @impl true

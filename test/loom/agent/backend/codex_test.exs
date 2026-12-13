@@ -523,9 +523,11 @@ defmodule Loom.Agent.Backend.CodexTest do
       # See the matching Claude Code test: lazy module loading means the header
       # can come back with string keys, and reading only the atom form looks
       # exactly like "never bound to a backend".
-      assert {:error, reason} = Codex.resume("a_1", %{"codex_thread_id" => @thread})
-      # It got far enough to try the server, which is not running under test.
-      refute reason =~ "codex_thread_id"
+      # It gets far enough to try the server, which is not running under test,
+      # and so comes back stale (to reattach on its next turn) rather than
+      # refused for want of a thread id.
+      assert {:ok, %{thread_id: @thread, stale?: true}} =
+               Codex.resume("a_1", %{"codex_thread_id" => @thread})
     end
   end
 end

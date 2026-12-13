@@ -73,11 +73,13 @@ defmodule LoomWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
+  # No multipart here: Plug writes every uploaded file to a temporary file as
+  # it parses, before the router has checked anyone's token, and on a host
+  # whose /tmp is in memory that let anyone fill it. Uploads are parsed in the
+  # router's `:authed_api` pipeline, after `RequireAuth`; anything else
+  # passes through unread.
   plug Plug.Parsers,
-    # The multipart limit is per request and covers a whole drop of files;
-    # `Loom.Agent.Files` enforces the real per-file cap and reports it properly,
-    # while exceeding this one is a bare 413 from Plug.
-    parsers: [:urlencoded, {:multipart, length: 120_000_000}, :json],
+    parsers: [:urlencoded, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 

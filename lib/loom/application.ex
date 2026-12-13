@@ -18,18 +18,6 @@ defmodule Loom.Application do
       # own supervisor rather than linked to the session, so a tool that
       # crashes cannot take the conversation down with it.
       {Registry, keys: :unique, name: Loom.Agent.Registry},
-      # Sessions are `restart: :transient`, so a crashed one is restarted and
-      # resumes from disk. The default intensity (3 restarts / 5s) applies to
-      # the supervisor as a whole, which means a few unrelated sessions
-      # crashing close together would take this supervisor — and therefore
-      # *every* live session — down with them. Raised so one bad session
-      # cannot cascade; a session that crashes in a tight loop still
-      # eventually trips it, which is the intended backstop.
-      {DynamicSupervisor,
-       strategy: :one_for_one,
-       name: Loom.Agent.SessionSupervisor,
-       max_restarts: 20,
-       max_seconds: 5},
       {Task.Supervisor, name: Loom.Agent.TaskSupervisor},
       # Owns the one shared `codex app-server` for the whole node and keeps it
       # running. It respawns the OS process itself, with backoff, rather than
@@ -41,9 +29,35 @@ defmodule Loom.Application do
       # What each backend and profile can switch to, fetched in the
       # background. After the Codex server, which answers Codex's list.
       {Loom.Agent.Models, enabled: Application.get_env(:loom, :fetch_models, true)},
-      # Must come after the registry and the session supervisor it populates.
-      # Disabled under test so suites start from a clean slate.
-      {Loom.Agent.Bootstrap, enabled: Application.get_env(:loom, :restore_agents, true)},
+      # The sessions and what brings them back, `rest_for_one`: if the session
+      # supervisor ever gives up, it is restarted with the bootstrap after it,
+      # so the sessions come back from disk rather than the list staying empty
+      # until loom restarts. The bootstrap is disabled under test so suites
+      # start from a clean slate.
+      %{
+        id: Loom.Agent.Sessions,
+        type: :supervisor,
+        start:
+          {Supervisor, :start_link,
+           [
+             [
+               # Sessions are `restart: :transient`, so a crashed one is restarted and
+               # resumes from disk. The default intensity (3 restarts / 5s) applies to
+               # the supervisor as a whole, which means a few unrelated sessions
+               # crashing close together would take this supervisor — and therefore
+               # *every* live session — down with them. Raised so one bad session
+               # cannot cascade; a session that crashes in a tight loop still
+               # eventually trips it, which is the intended backstop.
+               {DynamicSupervisor,
+                strategy: :one_for_one,
+                name: Loom.Agent.SessionSupervisor,
+                max_restarts: 20,
+                max_seconds: 5},
+               {Loom.Agent.Bootstrap, enabled: Application.get_env(:loom, :restore_agents, true)}
+             ],
+             [strategy: :rest_for_one, name: Loom.Agent.Sessions]
+           ]}
+      },
       # Scheduled prompts. After the bootstrap, so a job due at boot finds its
       # session already restored.
       Loom.Cron,

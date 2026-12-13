@@ -116,11 +116,11 @@ defmodule LoomWeb.DevicesController do
   login token comes as `?token=`, as it does for `LoomWeb.BrowserController`.
   """
   def port(conn, %{"id" => id, "port" => port} = params) do
-    with {:ok, _login} <- Loom.Auth.verify_token(params["token"]),
+    with {:ok, login} <- Loom.Auth.verify_token(params["token"]),
          {port, ""} when port in 1..65_535 <- Integer.parse(port),
          {:ok, channel} <- Nodes.lookup_id(id) do
       conn
-      |> WebSockAdapter.upgrade(LoomWeb.DevicePortSocket, {channel, port},
+      |> WebSockAdapter.upgrade(LoomWeb.DevicePortSocket, {channel, port, login},
         timeout: :timer.hours(4),
         compress: true
       )

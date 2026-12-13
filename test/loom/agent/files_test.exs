@@ -115,6 +115,15 @@ defmodule Loom.Agent.FilesTest do
       assert {:error, {:not_an_attachment, _}} = Files.verify(id, [theirs.path])
     end
 
+    test "refuses a symlink, whatever it points at", %{session: id} do
+      # Served through the canvas's token too, so a link left here by an agent
+      # would hand out the file it names.
+      {:ok, real} = Files.store(id, upload("a.txt"))
+      link = Path.join(Store.files_dir(id), "link.txt")
+      File.ln_s!(real.path, link)
+      assert {:error, {:not_an_attachment, ^link}} = Files.verify(id, [link])
+    end
+
     test "refuses a path that is not there", %{session: id} do
       gone = Path.join(Store.files_dir(id), "gone.txt")
       assert {:error, {:not_an_attachment, ^gone}} = Files.verify(id, [gone])

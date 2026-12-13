@@ -18,9 +18,12 @@ defmodule Loom.Auth do
   - **Tokens from before logins** (`%{ok: true}`) still work while the
     password alone does, and are swapped for a login of their own the first
     time the app opens (`upgrade/1`), so nobody is signed out by the change.
-  - **Failures.** `@max_failures` wrong passwords or codes in
-    `@lockout_minutes` lock the password way in for the rest of that window.
-    In memory: a restart clears it. Passkeys cannot be guessed and do not count.
+  - **Failures.** `@max_failures` wrong passwords or codes from one address in
+    `@lockout_minutes` lock the password way in for that address for the rest
+    of that window, and `@max_failures_all` from everywhere lock it for all.
+    Per address, so that anyone could not lock everyone out with five tries (a
+    web page could make its visitors' browsers send them). In memory: a
+    restart clears it. Passkeys cannot be guessed and do not count.
   - A new sign-in is announced on every device with notifications on.
 
   Truth is `~/.loom/auth.json` (mode 0600): passkeys, the authenticator's
@@ -43,6 +46,7 @@ defmodule Loom.Auth do
   @challenge_ttl 300
   @max_challenges 100
   @max_failures 5
+  @max_failures_all 100
   @lockout_minutes 15
   @recovery_count 8
 
@@ -80,6 +84,14 @@ defmodule Loom.Auth do
   end
 
   def verify_token(_, _), do: {:error, :missing}
+
+  @doc """
+  Whether the login `verify_token/2` returned is still signed in, for a
+  credential that names it rather than carrying the token (a canvas URL).
+  """
+  def active(login, server \\ @name)
+  def active(:legacy, server), do: GenServer.call(server, :legacy)
+  def active(id, server) when is_binary(id), do: GenServer.call(server, {:touch, id})
 
   @doc "What the sign-in page offers: `%{passkey: bool, totp: bool}`."
   def options(server \\ @name), do: GenServer.call(server, :options)
@@ -180,24 +192,24 @@ defmodule Loom.Auth do
     state = prune_failures(state)
 
     cond do
-      length(state.failures) >= @max_failures ->
+      locked?(state.failures, info[:ip]) ->
         {:reply, {:error, :locked}, state}
 
       not valid_password?(password) ->
-        {:reply, {:error, :invalid}, fail(state)}
+        {:reply, {:error, :invalid}, fail(state, info[:ip])}
 
       state.totp == nil ->
         {token, state} = new_login(state, info, "password")
-        {:reply, {:ok, token}, %{state | failures: []}}
+        {:reply, {:ok, token}, forgive(state, info[:ip])}
 
       true ->
         case second_factor(state.totp, code) do
           {:ok, totp, method} ->
             {token, state} = new_login(save(%{state | totp: totp}), info, method)
-            {:reply, {:ok, token}, %{state | failures: []}}
+            {:reply, {:ok, token}, forgive(state, info[:ip])}
 
           :error ->
-            {:reply, {:error, :invalid}, fail(state)}
+            {:reply, {:error, :invalid}, fail(state, info[:ip])}
         end
     end
   end
@@ -290,8 +302,10 @@ defmodule Loom.Auth do
     {:reply, :ok, save(%{state | totp: nil, pending_totp: nil})}
   end
 
+  # Announced like any sign-in: whoever holds an old token gets a login that
+  # outlives turning on the authenticator, and should not get it unseen.
   def handle_call({:upgrade, info}, _from, state) do
-    {token, state} = new_login(state, info, "password", announce: false)
+    {token, state} = new_login(state, info, "password")
     {:reply, {:ok, token}, state}
   end
 
@@ -381,11 +395,21 @@ defmodule Loom.Auth do
   defp ip_note(nil), do: ""
   defp ip_note(ip), do: ", from #{ip}"
 
-  defp fail(state), do: %{state | failures: [System.monotonic_time(:second) | state.failures]}
+  # Failures are `{ip, at}`, newest first.
+  defp locked?(failures, ip) do
+    length(failures) >= @max_failures_all or
+      Enum.count(failures, &(elem(&1, 0) == ip)) >= @max_failures
+  end
+
+  defp fail(state, ip),
+    do: %{state | failures: [{ip, System.monotonic_time(:second)} | state.failures]}
+
+  defp forgive(state, ip),
+    do: %{state | failures: Enum.reject(state.failures, &(elem(&1, 0) == ip))}
 
   defp prune_failures(state) do
     now = System.monotonic_time(:second)
-    %{state | failures: Enum.filter(state.failures, &(now - &1 < @lockout_minutes * 60))}
+    %{state | failures: Enum.filter(state.failures, &(now - elem(&1, 1) < @lockout_minutes * 60))}
   end
 
   # Ten base32 characters in two groups of five, to be typed from paper.

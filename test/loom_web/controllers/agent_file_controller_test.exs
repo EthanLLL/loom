@@ -49,6 +49,29 @@ defmodule LoomWeb.AgentFileControllerTest do
     %Plug.Upload{filename: filename, path: path, content_type: type}
   end
 
+  defp multipart(conn, id) do
+    body =
+      "--XB\r\ncontent-disposition: form-data; name=\"files[]\"; filename=\"raw.txt\"\r\n" <>
+        "content-type: text/plain\r\n\r\nraw body\r\n--XB--\r\n"
+
+    conn
+    |> put_req_header("content-type", "multipart/form-data; boundary=XB")
+    |> post(~p"/api/agents/#{id}/files", body)
+  end
+
+  test "a real multipart body is parsed once the token checks out", %{conn: conn, id: id} do
+    assert %{"files" => [file]} = json_response(multipart(conn, id), 200)
+    assert File.read!(file["path"]) == "raw body"
+  end
+
+  test "without a token the upload is refused before it is parsed", %{id: id} do
+    # Plug.Upload's temporary files belong to the request process; none may be
+    # made for a request that has not been authenticated.
+    conn = multipart(build_conn(), id)
+    assert conn.status == 401
+    assert %Plug.Conn.Unfetched{} = conn.body_params
+  end
+
   test "stores a file and reports its path", %{conn: conn, id: id} do
     conn = post(conn, ~p"/api/agents/#{id}/files", %{"files" => [upload("a.txt", "hello")]})
 

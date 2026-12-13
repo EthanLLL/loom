@@ -44,6 +44,7 @@ defmodule Loom.Agent.Bootstrap do
     # a no-op once `~/.loom/sessions` exists.
     Store.migrate_legacy()
 
+    wait_for_old_sessions()
     metas = Store.list_metas()
 
     restored =
@@ -67,5 +68,23 @@ defmodule Loom.Agent.Bootstrap do
     end
 
     {:noreply, state}
+  end
+
+  # Run again after the session supervisor gave up (see `Loom.Application`),
+  # the sessions it had may still be in `terminate/2` under their names.
+  # Starting one then finds its name taken and counts it restored, and a
+  # moment later it is gone. At boot there are none.
+  defp wait_for_old_sessions do
+    Loom.Agent.Registry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.each(fn pid ->
+      ref = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^ref, _, _, _} -> :ok
+      after
+        15_000 -> Process.demonitor(ref, [:flush])
+      end
+    end)
   end
 end

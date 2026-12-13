@@ -287,7 +287,7 @@ defmodule LoomWeb.NodeTest do
     test "the relay opens the port and passes bytes both ways" do
       alias LoomWeb.DevicePortSocket
 
-      {:ok, state} = DevicePortSocket.init({self(), 5900})
+      {:ok, state} = DevicePortSocket.init({self(), 5900, "a-login"})
       assert_receive {:node_send, _pid, id, "tcp_open", %{"port" => 5900}}
 
       {:ok, state} = DevicePortSocket.handle_info({:node_reply, id, "tcp_opened", %{}}, state)

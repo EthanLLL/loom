@@ -145,7 +145,23 @@ defmodule Loom.Agent.Backend.Codex do
         turn_id: Backend.meta_get(meta, :codex_turn_id)
     }
 
-    reattach(handle)
+    # Not attaching is no reason for the session not to exist. Failing here
+    # failed the session's `init`, and a session restarted after a crash then
+    # used up its supervisor's restarts in milliseconds and took every other
+    # session down with it (or, at boot, simply vanished from the list). A
+    # stale handle reattaches on the next turn, which reports the error if it
+    # still cannot.
+    case reattach(handle) do
+      {:ok, handle} ->
+        {:ok, handle}
+
+      {:error, reason} ->
+        Logger.warning(
+          "Codex: cannot reattach thread #{id} yet (#{inspect(reason)}); will on the next turn"
+        )
+
+        {:ok, %{handle | stale?: true}}
+    end
   end
 
   defp reattach(handle) do

@@ -341,7 +341,21 @@ defmodule Loom.Agent.Session do
         # It was mid-turn when the node stopped. The turn went with it and
         # cannot be rejoined; re-sending would repeat a message the backend
         # has already recorded. See the moduledoc.
-        {:ok, end_turn(%{state | status: :running}, :restarted, %{})}
+        #
+        # Ending it writes to disk, which can fail (a full disk). The session
+        # comes up idle regardless: failing `init` here would fail every
+        # restart of it in a row and use up the supervisor's for all sessions.
+        try do
+          {:ok, end_turn(%{state | status: :running}, :restarted, %{})}
+        rescue
+          error ->
+            Logger.error(
+              "Session #{id}: cannot record the turn the restart ended: " <>
+                Exception.message(error)
+            )
+
+            {:ok, %{state | status: :idle}}
+        end
       else
         announce(state)
         {:ok, state}
