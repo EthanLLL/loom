@@ -2,11 +2,13 @@ module loom-node
 
 go 1.27.2
 
+toolchain go1.27.5
+
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
 	github.com/pion/webrtc/v4 v4.2.29
-	golang.org/x/sys v0.41.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -27,7 +29,7 @@ require (
 	github.com/pion/transport/v5 v5.1.5 // indirect
 	github.com/pion/turn/v5 v5.1.3 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
-	golang.org/x/crypto v0.48.0 // indirect
-	golang.org/x/net v0.50.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 )
