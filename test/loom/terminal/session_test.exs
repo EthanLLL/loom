@@ -55,6 +55,16 @@ defmodule Loom.Terminal.SessionTest do
   defp size_check(id, {pid, _}),
     do: Terminal.send_input(id, pid, "echo SIZE=$(tput cols)x$(tput lines)\n")
 
+  # ExPTY 0.3 starts a PTY with echo off unless asked. zsh and bash echo
+  # through their own line editors; `sh` leaves it to the terminal.
+  test "what is typed is echoed, under a shell that leaves it to the terminal" do
+    id = "test-#{System.unique_integer([:positive])}"
+    {:ok, _pid} = Terminal.start_session(id, cols: 80, rows: 24, shell: "/bin/sh")
+    {a, ta} = client(id, {80, 24})
+    Terminal.send_input(id, a, "true typed-marker\n")
+    assert {:ok, _} = await(ta, "true typed-marker")
+  end
+
   test "every attached client sees the output, whoever typed", %{id: id} do
     {a, ta} = client(id, {80, 24})
     {_b, tb} = client(id, {80, 24})

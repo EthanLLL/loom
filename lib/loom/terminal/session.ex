@@ -148,6 +148,11 @@ defmodule Loom.Terminal.Session do
         # listen socket), which would otherwise keep the port held after the
         # server stops until every session shell also exits.
         closeFDs: true,
+        # The terminal echoes what is typed, as a terminal does. ExPTY 0.3
+        # starts with echo off unless asked: a shell with its own line
+        # editor (zsh, bash) echoes anyway, but `sh`, `cat` and a script's
+        # `read` showed nothing of what was typed.
+        echo?: true,
         on_data: fn _pty, _pid, data -> send(parent, {:pty_data, data}) end,
         on_exit: fn _pty, _pid, _code, _signal -> send(parent, :pty_exit) end
       )
