@@ -129,11 +129,21 @@ export function remove(n: Node | null, key: string): Node | null {
 }
 
 /**
- * `win` put in beside window `target` on `side`, taking half its room, or in
- * its place (`center`). With no target, beside everything: along an edge of
- * the desk, a share as big as the others'.
+ * `win` put in beside window `target` on `side`, or in its place
+ * (`center`). With no target, beside everything: along an edge of the desk,
+ * a share as big as the others'.
+ *
+ * How much room it gets beside a window, `room`:
+ *  - `half`: half of that window's. A drop is aimed — the preview showed
+ *    that half — so it gets what was shown.
+ *  - `share`: one more share of the split it joins, the others giving up
+ *    room in proportion, so how they were sized against each other stays.
+ *    For a window opened by a click, nobody aimed at anything: two at 50:50
+ *    become three at a third, not 25:25:50.
  */
-export function insert(n: Node | null, target: string | null, side: Side, win: Win): Node {
+export type Room = "half" | "share"
+
+export function insert(n: Node | null, target: string | null, side: Side, win: Win, room: Room = "share"): Node {
   const leaf: Leaf = { id: keyOf(win), win }
   if (!n) return leaf
   if (target === null) {
@@ -163,13 +173,20 @@ export function insert(n: Node | null, target: string | null, side: Side, win: W
     // rather than a split of two inside.
     const i = n.kids.findIndex((k) => isLeaf(k) && k.id === target)
     if (i >= 0 && side !== "center" && n.dir === dirOf(side)) {
-      const half = n.sizes[i] / 2
       const at = before(side) ? i : i + 1
       const kids = [...n.kids]
-      const sizes = [...n.sizes]
-      sizes[i] = half
       kids.splice(at, 0, leaf)
-      sizes.splice(at, 0, half)
+      let sizes: number[]
+      if (room === "half") {
+        const half = n.sizes[i] / 2
+        sizes = [...n.sizes]
+        sizes[i] = half
+        sizes.splice(at, 0, half)
+      } else {
+        const share = 1 / (n.kids.length + 1)
+        sizes = n.sizes.map((s) => s * (1 - share))
+        sizes.splice(at, 0, share)
+      }
       return { ...n, kids, sizes }
     }
     return { ...n, kids: n.kids.map(put) }
@@ -264,7 +281,7 @@ export function close(desk: Desk, key: string): Desk {
  * from wherever it was; or traded with `target` when dropped on it. Shown and
  * focused either way.
  */
-export function place(desk: Desk, win: Win, target: string | null, side: Side): Desk {
+export function place(desk: Desk, win: Win, target: string | null, side: Side, room: Room = "share"): Desk {
   const key = keyOf(win)
   if (key === target) return focus(desk, key)
   const here = current(desk)
@@ -280,7 +297,7 @@ export function place(desk: Desk, win: Win, target: string | null, side: Side): 
       const replaced = side === "center" && t ? t : null
       return {
         ...s,
-        root: insert(s.root, t, t ? side : side === "center" ? "right" : side, win),
+        root: insert(s.root, t, t ? side : side === "center" ? "right" : side, win, room),
         recent: replaced ? s.recent.filter((k) => k !== replaced) : s.recent,
         full: null,
       }

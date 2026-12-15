@@ -113,9 +113,13 @@ function chatIn(space: Space): Leaf | null {
   )
 }
 
-/** `f` done on workspace `space` without showing it. */
-function within(desk: DeskState, space: string, f: (d: DeskState) => DeskState): DeskState {
-  return { ...f({ ...desk, current: space }), current: desk.current }
+/**
+ * Where a window opened by a click goes: at the desk's far end, along its
+ * longer side — the right on a landscape screen, the bottom on a portrait
+ * one (a foldable held upright). A drop goes where it was aimed instead.
+ */
+function endOfDesk(): Side {
+  return matchMedia("(orientation: portrait)").matches ? "bottom" : "right"
 }
 
 function App() {
@@ -220,17 +224,12 @@ function App() {
     localStorage.setItem(CANVAS_KEY, JSON.stringify(canvases))
   }, [canvases])
 
-  // A session's canvas shown: where it is, if that is this workspace; beside
-  // its conversation otherwise, in whichever workspace that is.
+  // A session's canvas shown: where it is if it is on the desk, else as a
+  // new window at the desk's end.
   const showCanvas = (d: DeskState, sessionId: string): DeskState => {
     const key = canvasKey(sessionId)
-    const at = spaceOf(d, key)
-    if (at) return at.id === d.current ? focus(d, key) : d
-    const win: Win = { kind: "canvas", session: sessionId }
-    const chat = spaceOf(d, chatKey(sessionId))
-    if (!chat) return place(d, win, null, "right")
-    const put = (d: DeskState) => place(d, win, chatKey(sessionId), "right")
-    return chat.id === d.current ? put(d) : within(d, chat.id, put)
+    if (spaceOf(d, key)) return focus(d, key)
+    return place(d, { kind: "canvas", session: sessionId }, null, endOfDesk())
   }
 
   // Opening is also reading again: a second click on a file rewritten since
@@ -269,10 +268,7 @@ function App() {
     const key = canvasKey(sessionId)
     if (canvasShown(sessionId)) closeWin(key)
     else if (shown.some((l) => l.id === key)) setDesk((d) => focus(d, key))
-    else
-      setDesk((d) =>
-        place(d, { kind: "canvas", session: sessionId }, spaceOf(d, chatKey(sessionId))?.id === d.current ? chatKey(sessionId) : null, "right"),
-      )
+    else setDesk((d) => place(d, { kind: "canvas", session: sessionId }, null, endOfDesk()))
   }
   // The canvas's file tree, beside what it shows. Remembered like the sidebar.
   const [treeOpen, setTreeOpen] = useState(() => localStorage.getItem(TREE_KEY) !== "0")
@@ -303,14 +299,15 @@ function App() {
 
   // ── Sessions ─────────────────────────────────────────────────────────────
 
-  // A session's conversation brought up: where it is, if it is on the desk
-  // (its workspace shown); else in place of the conversation being worked in.
+  // A session's conversation brought up: where it is, if it is on the desk;
+  // else in place of the conversation being worked in, or with none, at the
+  // desk's end.
   const openSession = (id: string) =>
     setDesk((d) => {
       const key = chatKey(id)
       if (spaceOf(d, key)) return focus(d, key)
       const target = chatIn(current(d))
-      return place(d, { kind: "chat", session: id }, target?.id ?? null, target ? "center" : "left")
+      return target ? place(d, { kind: "chat", session: id }, target.id, "center") : place(d, { kind: "chat", session: id }, null, endOfDesk())
     })
 
   // Once the list arrives: the session a notification named, or on a first
@@ -418,7 +415,7 @@ function App() {
   // The sidebar's switch: this workspace's terminals off the desk, if it has
   // any; else every shell no window shows, a new one if there are none,
   // stacked beside the conversation — as the right-hand column was.
-  const toggleTerminal = async (from: string | null) => {
+  const toggleTerminal = async () => {
     if (terminalsHere.length > 0) {
       if (narrow) setDesk((d) => focus(d, terminalsHere[0].id))
       else setDesk((d) => terminalsHere.reduce((d, l) => close(d, l.id), d))
@@ -438,7 +435,10 @@ function App() {
       }
       setDesk((d) =>
         free.reduce<DeskState>(
-          (d, id, i) => place(d, { kind: "terminal", pty: id }, i === 0 ? from : keyOf({ kind: "terminal", pty: free[i - 1] }), i === 0 ? "right" : "bottom"),
+          (d, id, i) =>
+            i === 0
+              ? place(d, { kind: "terminal", pty: id }, null, endOfDesk())
+              : place(d, { kind: "terminal", pty: id }, keyOf({ kind: "terminal", pty: free[i - 1] }), "bottom"),
           d,
         ),
       )
@@ -448,8 +448,8 @@ function App() {
     }
   }
 
-  // On this server, or on one of the user's devices; under `below`, else
-  // under this workspace's last terminal, else beside everything.
+  // On this server, or on one of the user's devices; under `below` (its own
+  // button on a terminal), else at the desk's end.
   const startTerminal = async (node?: string) => {
     const session = await createSession("terminal", node).catch(() => null)
     if (!session) return null
@@ -460,8 +460,9 @@ function App() {
   const addTerminal = async (node?: string, below?: string) => {
     const id = await startTerminal(node)
     if (!id) return
-    const under = below ?? terminalsHere.at(-1)?.id ?? null
-    setDesk((d) => place(d, { kind: "terminal", pty: id }, under, under ? "bottom" : "right"))
+    setDesk((d) =>
+      below ? place(d, { kind: "terminal", pty: id }, below, "bottom") : place(d, { kind: "terminal", pty: id }, null, endOfDesk()),
+    )
   }
   const onlineDevices = devices.filter((d) => d.online)
 
@@ -470,7 +471,7 @@ function App() {
     setDevicesOpen(false)
     if (narrow) setDrawerOpen(false)
     const key = keyOf({ kind: "desktop", device: d.id })
-    setDesk((desk) => (shown.some((l) => l.id === key) ? focus(desk, key) : place(desk, { kind: "desktop", device: d.id }, null, "right")))
+    setDesk((desk) => (shown.some((l) => l.id === key) ? focus(desk, key) : place(desk, { kind: "desktop", device: d.id }, null, endOfDesk())))
   }
   const deviceTerminal = async (d: Device) => {
     setDevicesOpen(false)
@@ -497,7 +498,7 @@ function App() {
     const key = keyOf(win)
     const on = shown.some((l) => l.id === key)
     if (on && (!narrow || top === key)) closeWin(key)
-    else setDesk((d) => (on ? focus(d, key) : place(d, win, null, "right")))
+    else setDesk((d) => (on ? focus(d, key) : place(d, win, null, endOfDesk())))
   }
   const isOn = (kind: "browser" | "apps") => shown.some((l) => l.id === kind) && (!narrow || top === kind)
 
@@ -509,7 +510,7 @@ function App() {
       const key = drag.move
       setDesk((d) => {
         const leaf = d.spaces.flatMap((s) => leaves(s.root)).find((l) => l.id === key)
-        return leaf ? place(d, leaf.win, target, side) : d
+        return leaf ? place(d, leaf.win, target, side, "half") : d
       })
     } else if ("open" in drag) {
       const win = drag.open
@@ -517,11 +518,11 @@ function App() {
         const item = drag.item
         setCanvases((all) => ({ ...all, [win.session]: { ...item, rev: Date.now() } }))
       }
-      setDesk((d) => place(d, win, target, side))
+      setDesk((d) => place(d, win, target, side, "half"))
     } else {
       const ids = (await syncTerminals()) ?? ptyIds
       const id = unshown(desk, ids)[0] ?? (await startTerminal())
-      if (id) setDesk((d) => place(d, { kind: "terminal", pty: id }, target, side))
+      if (id) setDesk((d) => place(d, { kind: "terminal", pty: id }, target, side, "half"))
     }
   }
 
@@ -723,7 +724,7 @@ function App() {
       terminalCount={ptyIds.length}
       onToggleTerminal={() => {
         if (narrow) setDrawerOpen(false)
-        void toggleTerminal(chatIn(here)?.id ?? null)
+        void toggleTerminal()
       }}
       browserOpen={isOn("browser")}
       onToggleBrowser={() => toggleOne({ kind: "browser" })}
