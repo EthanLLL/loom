@@ -52,7 +52,19 @@ defmodule LoomWeb.LobbyChannelTest do
     push(socket, "watching", %{"endpoint" => "https://push.example/lobby", "session" => "a_1"})
 
     assert_eventually(fn ->
-      match?({"a_1", _, _}, :sys.get_state(Loom.Push).watching["https://push.example/lobby"])
+      match?({["a_1"], _, _}, :sys.get_state(Loom.Push).watching["https://push.example/lobby"])
+    end)
+
+    push(socket, "watching", %{
+      "endpoint" => "https://push.example/lobby",
+      "sessions" => ["a_1", "a_2"]
+    })
+
+    assert_eventually(fn ->
+      match?(
+        {["a_1", "a_2"], _, _},
+        :sys.get_state(Loom.Push).watching["https://push.example/lobby"]
+      )
     end)
 
     push(socket, "watching", %{"endpoint" => "https://push.example/lobby", "session" => nil})

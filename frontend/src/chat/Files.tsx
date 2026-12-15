@@ -21,7 +21,9 @@ import {
   type AgentFile,
   type OutputFile,
 } from "../api"
-import { itemForAttachment, itemForOutput, itemForPath } from "../canvasItems"
+import { itemForAttachment, itemForOutput, itemForPath, type CanvasItem } from "../canvasItems"
+import { dragSource } from "../drag"
+import { native } from "../native"
 import { formatBytes } from "../format"
 import type { Attachment as Pending } from "../useAttachments"
 import { useChat } from "./context"
@@ -43,6 +45,7 @@ function FileCard({
   title,
   onClick,
   onRemove,
+  drag,
 }: {
   name: string
   kind?: "file" | "dir" | "page"
@@ -56,6 +59,8 @@ function FileCard({
   title: string
   onClick?: () => void
   onRemove?: () => void
+  // What it is dragged out as: one that opens in the canvas, a canvas window.
+  drag?: ReturnType<typeof dragSource>
 }) {
   const [src, unreachable] = useResolved(image)
   // A format the browser cannot draw (HEIC, say), or a file that could not be
@@ -72,7 +77,7 @@ function FileCard({
       className="max-w-56 min-w-0"
       title={error ? `${name}: ${error}` : title}
     >
-      {onClick && <AttachmentTrigger onClick={onClick} aria-label={title} />}
+      {onClick && <AttachmentTrigger onClick={onClick} aria-label={title} {...drag} />}
       <AttachmentMedia variant={showImage ? "image" : "icon"}>
         {loading ? (
           <HugeiconsIcon icon={Loading03Icon} className="animate-spin" />
@@ -141,6 +146,15 @@ export function SentFiles({ files }: { files: AgentFile[] }) {
 }
 
 /**
+ * A file that opens in the canvas, dragged onto the desk: the session's
+ * canvas there, showing it. Not in the iOS app, which has no desk.
+ */
+function canvasDrag(sessionId: string, item: CanvasItem | null) {
+  if (native || !item) return undefined
+  return dragSource(() => ({ open: { kind: "canvas", session: sessionId }, item }))
+}
+
+/**
  * One sent attachment. Like an output, a click shows it in the canvas when the
  * browser can and downloads it otherwise.
  */
@@ -168,6 +182,7 @@ function SentFile({ file }: { file: AgentFile }) {
       error={typeof state === "object" ? state.error : null}
       title={`${item ? "Show" : "Download"} ${file.name} · ${formatBytes(file.size)}`}
       onClick={item ? () => openCanvas(item) : download}
+      drag={canvasDrag(sessionId, item)}
     />
   )
 }
@@ -231,6 +246,7 @@ function OutputCard({ file }: { file: OutputFile }) {
       error={typeof state === "object" ? state.error : null}
       title={`${item ? "Show" : dir ? "Find in the files:" : "Download"} ${file.path} · ${what}`}
       onClick={item ? () => openCanvas(item) : dir ? () => revealFolder(file.path) : download}
+      drag={canvasDrag(sessionId, item)}
     />
   )
 }
@@ -270,7 +286,13 @@ export function OutputLink({ path, label }: { path: string; label: ReactNode }) 
   const item = itemForPath(path)
   if (item) {
     return (
-      <button type="button" className={linkStyle} title={`Show ${path}`} onClick={() => openCanvas(item)}>
+      <button
+        type="button"
+        className={linkStyle}
+        title={`Show ${path}`}
+        onClick={() => openCanvas(item)}
+        {...canvasDrag(sessionId, item)}
+      >
         {label}
       </button>
     )

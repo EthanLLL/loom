@@ -1,4 +1,4 @@
-import { PaintBrush03Icon, SquareTerminalIcon } from "@hugeicons/core-free-icons"
+import { Cancel01Icon, Maximize01Icon, Minimize01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState } from "react"
 import { Badge } from "@/components/ui/badge"
@@ -9,31 +9,30 @@ import type { AgentBackend, AgentInfo } from "../api"
 import { BackendIcon } from "../BackendIcon"
 import { isComposing } from "../ime"
 import { native } from "../native"
+import { useWindow } from "../windowContext"
 import { contextPressure, formatTokens } from "./format"
 
 /**
  * The conversation's bar: its name and engine, how it is doing, how full its
- * context is, and the switches for the side panes.
+ * context is; on the desk, the window's own buttons. The canvas and the
+ * terminals are opened from the sidebar's foot, with the other windows.
  */
 export function ChatHeader({
   session,
   transcript,
-  terminalOpen,
-  terminalCount,
-  onToggleTerminal,
-  canvasOpen,
-  onToggleCanvas,
   onRename,
+  maximized,
+  onToggleMaximized,
+  onClose,
 }: {
   session: AgentInfo
   transcript: Transcript
-  terminalOpen: boolean
-  terminalCount: number
-  onToggleTerminal: () => void
-  canvasOpen: boolean
-  onToggleCanvas: () => void
   onRename: (title: string) => void
+  maximized?: boolean
+  onToggleMaximized?: () => void
+  onClose?: () => void
 }) {
+  const win = useWindow()
   // The iOS app draws this bar itself, in glass over the page; see native.ts.
   if (native) return null
   const pressure = contextPressure(transcript)
@@ -42,9 +41,17 @@ export function ChatHeader({
     // `.chat-header` keeps the bar's height in step with the sidebar's own
     // (`--head-h`, App.css) and lets Cool Night draw its rule under it. On a
     // phone it also clears the status bar.
-    <header className="chat-header flex h-(--head-h) shrink-0 items-center gap-2 border-b bg-background px-3 sm:pointer-coarse:px-5 max-sm:gap-1 max-sm:px-2 max-sm:pt-[max(0px,env(safe-area-inset-top))]">
-      {/* The sidebar's one switch, open or shut, desktop or drawer. */}
-      <SidebarTrigger size="icon" className="text-muted-foreground pointer-coarse:size-[48px]" title="Sidebar" />
+    <header
+      className={
+        "chat-header flex h-(--head-h) shrink-0 items-center gap-2 border-b bg-background px-3 sm:pointer-coarse:px-5 max-sm:gap-1 max-sm:px-2 max-sm:pt-[max(0px,env(safe-area-inset-top))]" +
+        // Lower on the desk, as slim as the other windows' bars there.
+        (win && !win.top ? " sm:h-10" : "")
+      }
+      {...win?.drag}
+    >
+      {/* On a phone, the drawer's switch; on a desktop the sidebar has its
+          own, in its rail. */}
+      <SidebarTrigger size="icon" className="text-muted-foreground sm:hidden pointer-coarse:size-[48px]" title="Sidebar" />
 
       <Title
         title={session.title ?? session.id}
@@ -73,35 +80,30 @@ export function ChatHeader({
             ) : null}
           </Badge>
         )}
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-pressed={terminalOpen}
-          className="relative text-muted-foreground pointer-coarse:size-[48px] aria-pressed:bg-muted aria-pressed:text-foreground"
-          onClick={onToggleTerminal}
-          title={
-            (terminalOpen ? "Hide" : "Show") +
-            ` terminals — ${terminalCount || "none"} running` +
-            " (they open in your home directory)"
-          }
-        >
-          <HugeiconsIcon icon={SquareTerminalIcon} />
-          {terminalCount > 0 && (
-            <span className="absolute top-0.5 right-0.5 min-w-3.5 rounded-full bg-primary px-1 text-[0.625rem] leading-3.5 font-semibold text-primary-foreground tabular-nums">
-              {terminalCount}
-            </span>
-          )}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-pressed={canvasOpen}
-          className="text-muted-foreground pointer-coarse:size-[48px] aria-pressed:bg-muted aria-pressed:text-foreground"
-          onClick={onToggleCanvas}
-          title={(canvasOpen ? "Hide" : "Show") + " the canvas"}
-        >
-          <HugeiconsIcon icon={PaintBrush03Icon} />
-        </Button>
+        {/* Only with other windows beside it: alone, there is nothing to
+            make room for. */}
+        {win && !win.alone && onToggleMaximized && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground max-sm:hidden"
+            onClick={onToggleMaximized}
+            title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
+          >
+            <HugeiconsIcon icon={maximized ? Minimize01Icon : Maximize01Icon} />
+          </Button>
+        )}
+        {win && !win.alone && onClose && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground max-sm:hidden"
+            onClick={onClose}
+            title="Close this window (the session goes on, in the sidebar)"
+          >
+            <HugeiconsIcon icon={Cancel01Icon} />
+          </Button>
+        )}
       </div>
     </header>
   )

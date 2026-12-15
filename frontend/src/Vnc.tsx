@@ -221,7 +221,7 @@ export function VncPane({
           <PaneButton
             icon={maximized ? Minimize01Icon : Maximize01Icon}
             onClick={onToggleMaximized}
-            title={maximized ? "Back beside the chat" : "Full window"}
+            title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
           />
         )}
         {!narrow && <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close" />}

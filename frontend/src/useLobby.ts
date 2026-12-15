@@ -3,7 +3,8 @@ import type { Channel } from "phoenix"
 import { getSocket } from "./socket"
 import type { AgentInfo, AppInfo, Device, SearchHit } from "./api"
 
-export type Watching = { endpoint: string; session: string | null }
+// Every session on screen: a desktop shows several side by side.
+export type Watching = { endpoint: string; sessions: string[] }
 
 type Lobby = {
   sessions: AgentInfo[]
@@ -39,7 +40,7 @@ type Lobby = {
  * A summary can arrive older than the copy we hold (the server subscribes
  * before it reads the list), so the higher `seq` wins.
  *
- * `watching` goes the other way: which session this device is showing, for a
+ * `watching` goes the other way: which sessions this device is showing, for a
  * device with notifications on, so the server holds back the ones for what is
  * already on screen. Sent on every join too, as the server forgets it with the
  * channel.
@@ -134,10 +135,11 @@ export function useLobby(enabled: boolean, watching: Watching | null = null): Lo
   }, [enabled, upsert, drop, upsertDevice, dropDevice])
 
   const endpoint = watching?.endpoint
-  const session = watching?.session
+  // A fresh array each render; compared by what is in it.
+  const shown = watching?.sessions.join(" ") ?? ""
   useEffect(() => {
-    if (endpoint) joinedChannel.current?.push("watching", { endpoint, session })
-  }, [endpoint, session])
+    if (endpoint) joinedChannel.current?.push("watching", { endpoint, sessions: shown ? shown.split(" ") : [] })
+  }, [endpoint, shown])
 
   const search = useCallback(
     (q: string) =>

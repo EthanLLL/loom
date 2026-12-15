@@ -41,7 +41,7 @@ export function NativeMain() {
   const [endpoint, setEndpoint] = useState<string | null>(null)
   const visible = useVisible()
   const { sessions, devices, apps, directoryOrder, orderDirectories, upsertDevice, loaded, upsert, drop, search } =
-    useLobby(authed, endpoint ? { endpoint, session: visible ? activeId : null } : null)
+    useLobby(authed, endpoint ? { endpoint, sessions: visible && activeId ? [activeId] : [] } : null)
 
   useEffect(() => {
     onUnauthorized(() => {

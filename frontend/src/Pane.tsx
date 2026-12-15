@@ -3,15 +3,16 @@ import type { ComponentProps, ReactNode } from "react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { cn } from "cn"
 import { native } from "./native"
+import { useWindow } from "./windowContext"
 
 /**
- * The bar over each pane of the right-hand column — the canvas, the browser,
- * the apps, each terminal: its title on the left, its buttons on the right,
+ * The bar over each window on the desk but the chat's — the canvas, the
+ * browser, the apps, each terminal: its title on the left, its buttons on the right,
  * in the chat header's type and colours.
  *
- * The column's first bar (`main`) is as tall as the chat's and the sidebar's
- * (`--head-h`), so their bottom edges make one line across the window; a
- * terminal stacked under another gets a slimmer one. On a touch screen in a
+ * A bar along the desk's top (`main` off the desk) is as tall as the chat's
+ * and the sidebar's (`--head-h`), so their bottom edges make one line across
+ * the window; a window under another gets a slimmer one. On a touch screen in a
  * card it keeps clear of the round corners; on a phone, where the column has
  * the screen and its own safe-area padding, it is a plain 52px. `pane-head`
  * is what the hidden-title-bar rules in App.css find it by.
@@ -25,16 +26,23 @@ export function PaneHead({
   title: ReactNode
   children?: ReactNode
 }) {
+  const win = useWindow()
   // In the iOS app the head is the app's glass; see ios/Pane.tsx.
   if (native) return null
+  // On the desk, a bar along its top is as tall as the sidebar's; the bar is
+  // what the window is dragged by.
+  const tall = win ? win.top : main
   return (
     <div
       className={cn(
         "pane-head flex h-10 shrink-0 items-center gap-2 border-b bg-background pr-1.5 pl-3 font-sans text-sm text-muted-foreground pointer-coarse:h-[52px] sm:pointer-coarse:pr-3.5 sm:pointer-coarse:pl-5",
-        main && "pane-head-main h-(--head-h) pointer-coarse:h-(--head-h) max-sm:h-[52px]!",
+        tall && "pane-head-main h-(--head-h) pointer-coarse:h-(--head-h) max-sm:h-[52px]!",
       )}
+      {...win?.drag}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 pointer-coarse:gap-2">{title}</div>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 pointer-coarse:gap-2">
+        {title}
+      </div>
       <div className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-1">{children}</div>
     </div>
   )
@@ -43,7 +51,7 @@ export function PaneHead({
 /** The pane's name, cut short rather than pushing its buttons out. */
 export function PaneTitle({ children, hint }: { children: ReactNode; hint?: string }) {
   return (
-    <span className="truncate font-medium text-foreground pointer-coarse:text-base" title={hint}>
+    <span className="pane-title truncate font-medium text-foreground pointer-coarse:text-base" title={hint}>
       {children}
     </span>
   )

@@ -49,7 +49,7 @@ export function Apps({
           <PaneButton
             icon={maximized ? Minimize01Icon : Maximize01Icon}
             onClick={onToggleMaximized}
-            title={maximized ? "Back beside the chat (Esc)" : "Full window"}
+            title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
           />
         )}
         <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close" />

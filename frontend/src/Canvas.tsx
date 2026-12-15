@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, Download04Icon, FolderTreeIcon, Maximize01Icon, Minimize01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, Cancel01Icon, Download04Icon, FolderTreeIcon, Maximize01Icon, Minimize01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   canvasBase,
@@ -52,6 +52,8 @@ export function Canvas({
   reveal = null,
   onMoved,
   tree = true,
+  owner,
+  onClose,
 }: {
   sessionId: string | null
   item: CanvasItem | null
@@ -69,6 +71,9 @@ export function Canvas({
   reveal?: { path: string; at: number } | null
   // A file renamed or deleted from the tree; see `FileBrowser`.
   onMoved: (source: "output" | "files", from: string, to: string | null) => void
+  // Whose canvas it is, with several on the desk; and closing it, there.
+  owner?: string
+  onClose?: () => void
   tree?: boolean
 }) {
   const [base, setBase] = useState<CanvasBases | null>(null)
@@ -146,7 +151,10 @@ export function Canvas({
                 title={showTree ? "Hide the files" : "All files in this session"}
               />
             )}
-            <PaneTitle hint={item?.path}>{item ? item.title : "Canvas"}</PaneTitle>
+            <PaneTitle hint={item?.path}>
+              {item ? item.title : "Canvas"}
+              {owner && <span className="font-normal text-muted-foreground"> · {owner}</span>}
+            </PaneTitle>
           </>
         }
       >
@@ -156,7 +164,7 @@ export function Canvas({
               <PaneButton
                 icon={maximized ? Minimize01Icon : Maximize01Icon}
                 onClick={onToggleMaximized}
-                title={maximized ? "Back beside the chat (Esc)" : "Full window"}
+                title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
               />
             )}
             <PaneButton icon={ReloadIcon} onClick={() => setReloads((n) => n + 1)} title="Reload" />
@@ -173,6 +181,7 @@ export function Canvas({
             />
           </>
         )}
+        {!narrow && onClose && <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close the canvas" />}
       </PaneHead>
       <div className="relative flex min-h-0 flex-1">
         {/* Kept mounted while folded, so what was unfolded stays unfolded. A

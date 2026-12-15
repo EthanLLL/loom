@@ -16,10 +16,10 @@ defmodule LoomWeb.LobbyChannel do
                    also in the join reply
 
   Client → server:
-    - "watching" : `%{endpoint:, session:}`, which session this device is
-                   showing (`nil` when none, or the app is hidden), so its
-                   notifications for that session are held back; see
-                   `Loom.Push`
+    - "watching" : `%{endpoint:, sessions: [id]}`, which sessions this device
+                   is showing (none when the app is hidden), so its
+                   notifications for them are held back; see `Loom.Push`.
+                   `%{endpoint:, session: id | nil}` still works, for one
     - "search"   : `%{q:}`, full-text search of every transcript; replied to
                    with `%{hits: [...]}` (`Loom.Search.content/1`) or
                    `%{reason:}` — `"no_rg"` when ripgrep is not installed. A new one
@@ -56,7 +56,7 @@ defmodule LoomWeb.LobbyChannel do
   @impl true
   def handle_in("watching", %{"endpoint" => endpoint} = params, socket)
       when is_binary(endpoint) do
-    Loom.Push.watching(endpoint, params["session"], self())
+    Loom.Push.watching(endpoint, params["sessions"] || params["session"], self())
     {:noreply, socket}
   end
 

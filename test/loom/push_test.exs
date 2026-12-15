@@ -125,6 +125,20 @@ defmodule Loom.PushTest do
     assert_receive {:delivered, "https://push.example/1", _, _}
   end
 
+  test "a desktop can be looking at several sessions at once", %{server: server, pid: pid} do
+    {:ok, _} = Push.subscribe(subscription(1), "https://loom.example", [], server)
+    Push.watching("https://push.example/1", ["a_1", "a_2"], self(), server)
+    turn_ended(pid, "a_1", {:ok, nil})
+    turn_ended(pid, "a_2", {:ok, nil})
+    refute_receive {:delivered, "https://push.example/1", _, _}, 100
+    turn_ended(pid, "a_3", {:ok, nil})
+    assert_receive {:delivered, "https://push.example/1", _, _}
+
+    Push.watching("https://push.example/1", [], self(), server)
+    turn_ended(pid, "a_1", {:ok, nil})
+    assert_receive {:delivered, "https://push.example/1", _, _}
+  end
+
   test "hidden counts as not looking", %{server: server, pid: pid} do
     {:ok, _} = Push.subscribe(subscription(1), "https://loom.example", [], server)
     Push.watching("https://push.example/1", "a_1", self(), server)

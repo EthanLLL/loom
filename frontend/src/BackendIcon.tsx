@@ -36,8 +36,9 @@ function Mark({
 }) {
   const label = name + LABELS[state]
   return (
+    // Named for screen readers only: a `<title>` would be the browser's own
+    // tooltip too, a second one over the sidebar rail's.
     <svg className="backend-icon size-[18px] shrink-0" viewBox={viewBox} role="img" aria-label={label}>
-      <title>{label}</title>
       {children}
     </svg>
   )

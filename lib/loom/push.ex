@@ -80,11 +80,16 @@ defmodule Loom.Push do
   def list(server \\ @name), do: GenServer.call(server, :list)
 
   @doc """
-  The device subscribed at `endpoint` is showing `session_id` (`nil`: none, or
-  it is hidden), as told by the channel process `pid`.
+  The device subscribed at `endpoint` is showing `sessions` — a list, as a
+  desktop can show several side by side; one id, or `nil` (none, or it is
+  hidden) — as told by the channel process `pid`.
   """
-  def watching(endpoint, session_id, pid, server \\ @name),
-    do: GenServer.cast(server, {:watching, endpoint, session_id, pid})
+  def watching(endpoint, sessions, pid, server \\ @name),
+    do: GenServer.cast(server, {:watching, endpoint, ids(sessions), pid})
+
+  defp ids(id) when is_binary(id), do: [id]
+  defp ids(ids) when is_list(ids), do: Enum.filter(ids, &is_binary/1)
+  defp ids(_), do: []
 
   # ── Server ──────────────────────────────────────────────────────────────
 
@@ -97,7 +102,7 @@ defmodule Loom.Push do
       path: path,
       keys: keys,
       subs: subs,
-      # endpoint => {session_id, pid, monitor}
+      # endpoint => {[session_id], pid, monitor}
       watching: %{},
       deliver: Keyword.get(opts, :deliver, &deliver/4)
     }
@@ -137,13 +142,13 @@ defmodule Loom.Push do
   end
 
   @impl true
-  def handle_cast({:watching, endpoint, session_id, pid}, state) do
+  def handle_cast({:watching, endpoint, ids, pid}, state) do
     {previous, watching} = Map.pop(state.watching, endpoint)
     if previous, do: Process.demonitor(elem(previous, 2), [:flush])
 
     watching =
-      if is_binary(session_id),
-        do: Map.put(watching, endpoint, {session_id, pid, Process.monitor(pid)}),
+      if ids != [],
+        do: Map.put(watching, endpoint, {ids, pid, Process.monitor(pid)}),
         else: watching
 
     {:noreply, %{state | watching: watching}}
@@ -184,7 +189,12 @@ defmodule Loom.Push do
 
   # ── Sending ─────────────────────────────────────────────────────────────
 
-  defp looking?(state, endpoint, id), do: match?({^id, _, _}, state.watching[endpoint])
+  defp looking?(state, endpoint, id) do
+    case state.watching[endpoint] do
+      {ids, _, _} -> id in ids
+      nil -> false
+    end
+  end
 
   defp describe(%{title: title, outcome: outcome}) do
     body =

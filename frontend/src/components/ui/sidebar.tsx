@@ -208,7 +208,9 @@ function Sidebar({
 
   return (
     <div
-      className="group peer relative h-full shrink-0 overflow-hidden text-sidebar-foreground transition-[width] duration-200 ease-linear data-[state=collapsed]:data-[collapsible=offcanvas]:w-0 w-(--sidebar-width)"
+      // Shut as a rail of icons (`collapsible="icon"`): the icons' width,
+      // and a floating card's margin either side.
+      className="group peer relative h-full shrink-0 overflow-hidden text-sidebar-foreground transition-[width] duration-200 ease-linear data-[state=collapsed]:data-[collapsible=offcanvas]:w-0 w-(--sidebar-width) data-[state=collapsed]:data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+1rem)]"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant={variant}
@@ -219,7 +221,7 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "absolute inset-y-0 flex w-(--sidebar-width) transition-[width] duration-200 ease-linear data-[side=left]:right-0 data-[side=right]:left-0",
+          "absolute inset-y-0 flex w-(--sidebar-width) transition-[width] duration-200 ease-linear data-[side=left]:right-0 data-[side=right]:left-0 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+1rem)]",
           variant === "floating" || variant === "inset"
             ? "p-2"
             : "group-data-[side=left]:border-r group-data-[side=right]:border-l",

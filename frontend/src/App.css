@@ -32,9 +32,10 @@
 /* Installed, with the title bar hidden (Chromium's Window Controls Overlay):
    the page runs to the top of the window and the OS's buttons float over it,
    the traffic lights top-left and Chrome's own top-right. The top bar of
-   whichever column is outermost on each side moves its content clear of them,
+   the window in each of the desk's top corners moves its content clear of them,
    and the top bars drag the window — everywhere but their buttons and the
-   chat's name, where a double-click renames rather than zooms. A browser tab,
+   names, where a double-click renames rather than zooms, and from where a
+   window is dragged about the desk. A browser tab,
    a phone, or the title bar shown again: none of this applies. */
 @media (display-mode: window-controls-overlay) {
   .app {
@@ -54,31 +55,35 @@
   .chat-header button,
   .chat-header input,
   .chat-name,
+  .pane-title,
   .pane-head button {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
 
-  /* Left: the sidebar when it is open, else the chat, else (maximized) the
-     column. The sidebar's card starts a margin in from the window's edge. */
+  /* Left: the sidebar, open or shut to its rail. Open, its card starts a
+     margin in from the window's edge. The rail is narrower than the
+     window's buttons, so its own row goes under them, and the window at the
+     desk's top-left corner keeps clear of what is left of them. */
   .sidebar-head {
     padding-left: max(0.5rem, calc(var(--wco-left) - 0.5rem));
   }
 
-  .app:has([data-slot="sidebar"][data-state="collapsed"]) .chat-header {
-    padding-left: calc(var(--wco-left) + 6px);
+  [data-collapsible="icon"] .sidebar-head {
+    padding-left: 0;
+    padding-top: env(titlebar-area-height, 0px);
   }
 
-  .app.maximized .pane-head-main {
-    padding-left: calc(var(--wco-left) + 10px);
+  .app:has([data-collapsible="icon"]) .win-top.win-left :is(.chat-header, .pane-head-main) {
+    padding-left: max(0.75rem, calc(var(--wco-left) - var(--sidebar-width-icon) - 1rem + 6px));
   }
 
-  /* Right: the column when it is open, else the chat. */
-  .app:not(.side-open) .chat-header {
+  /* Right: the window at the desk's top-right corner. */
+  .win-top.win-right .chat-header {
     padding-right: calc(var(--wco-right) + 14px);
   }
 
-  .app.side-open .pane-head-main {
+  .win-top.win-right .pane-head-main {
     padding-right: calc(var(--wco-right) + 6px);
   }
 }
