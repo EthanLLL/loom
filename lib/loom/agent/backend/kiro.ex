@@ -305,7 +305,10 @@ defmodule Loom.Agent.Backend.Kiro do
              # request, and allow-once reaches the model as "yes".
              "_meta" => %{"kiro" => %{"userInput" => true}}
            },
-           "clientInfo" => %{"name" => "loom", "version" => Acp.version()}
+           # Kiro serves only the names it knows (kiro-cli, kiro-ide,
+           # kiro-web); since 2026-12-15 any other name gets 403 Access
+           # denied on every prompt, with an API key or a login alike.
+           "clientInfo" => %{"name" => "kiro-cli", "version" => Acp.version()}
          },
          :initialize
        )}
