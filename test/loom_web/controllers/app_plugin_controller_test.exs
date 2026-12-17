@@ -31,6 +31,19 @@ defmodule LoomWeb.AppPluginControllerTest do
     assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
   end
 
+  test "lists the apps' plugins, only signed in", %{conn: conn, name: name, plugin: plugin} do
+    assert conn |> get("/api/plugins") |> response(401)
+
+    assert %{"plugins" => plugins} =
+             conn
+             |> put_req_header("authorization", "Bearer " <> Loom.Auth.mint_token())
+             |> get("/api/plugins")
+             |> json_response(200)
+
+    assert %{"name" => ^name, "plugin" => ^plugin, "url" => "http" <> _} =
+             Enum.find(plugins, &(&1["name"] == name))
+  end
+
   test "only an app's current plugin", %{conn: conn, name: name} do
     assert conn |> get("/app-plugins/#{name}/0000000000000000.js") |> response(404)
     assert conn |> get("/app-plugins/nobody/0000000000000000.js") |> response(404)

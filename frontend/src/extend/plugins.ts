@@ -1,7 +1,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { createRoot } from "react-dom/client"
-import type { AppInfo } from "../api"
+import { authHeaders, getToken, type AppInfo } from "../api"
 import { emit, on, type LoomEvents } from "./bus"
 import { fail, override, seal, unmatched, type Override } from "./registry"
 
@@ -11,11 +11,11 @@ import { fail, override, seal, unmatched, type Override } from "./registry"
  * can do anything already. `docs/plugins.md` is the guide for writing one.
  *
  * `Loom.Apps` keeps a copy of each app's plugin under a name that changes
- * with its bytes (`AppInfo.plugin`). The list of them is remembered from the
- * last `apps` push, so the next page load can run them before the UI's own
- * modules load — which `extensible` needs, and which a request first would
- * slow down. So a plugin added, changed or removed takes effect at the next
- * reload.
+ * with its bytes (`AppInfo.plugin`). Every page load asks for the list
+ * (`GET /api/plugins`) and runs them before the UI's own modules load, which
+ * `extensible` needs; so a plugin added, changed or removed takes effect at
+ * the next reload. Without an answer soon (offline, signed out) it runs the
+ * list it was last given, kept from that request and from the `apps` push.
  *
  * `?safe=1` in the address loads none, for a page a plugin has broken; a
  * plugin can also be turned off on this device in Settings → Plugins.
@@ -46,6 +46,8 @@ const OFF_KEY = "loom_plugins_off"
 // Long enough for a slow phone line, short enough that a dead one does not
 // keep Loom from opening.
 const TIMEOUT_MS = 4000
+// The list, which every load waits for: past this, the remembered one.
+const LIST_TIMEOUT_MS = 1500
 
 /** Set when the page loaded with `?safe=1`. */
 export const safe = new URLSearchParams(location.search).has("safe")
@@ -79,11 +81,28 @@ export function appsArrived(apps: AppInfo[]) {
   emit("apps", apps)
 }
 
+// The server's list, remembered; else the one remembered before.
+async function current(): Promise<Remembered[]> {
+  if (getToken()) {
+    try {
+      const res = await within(fetch("/api/plugins", { headers: authHeaders() }), "GET /api/plugins", LIST_TIMEOUT_MS)
+      if (res.ok) {
+        const { plugins }: { plugins: Remembered[] } = await res.json()
+        localStorage.setItem(LIST_KEY, JSON.stringify(plugins))
+        return plugins
+      }
+    } catch {
+      // Offline or slow: what we had.
+    }
+  }
+  return read<Remembered[]>(LIST_KEY, [])
+}
+
 /** Run every remembered plugin's `activate`, in the apps' order; then no more overrides. */
 export async function loadPlugins() {
   if (safe) return seal()
   const off = offHere()
-  const list = read<Remembered[]>(LIST_KEY, []).filter((p) => {
+  const list = (await current()).filter((p) => {
     if (off.has(p.name)) loaded.set(p.name, { plugin: p.plugin, state: "off" })
     return !off.has(p.name)
   })
@@ -128,9 +147,9 @@ function apiFor(p: Remembered): PluginApi {
   }
 }
 
-function within<T>(promise: Promise<T>, what: string): Promise<T> {
+function within<T>(promise: Promise<T>, what: string, ms = TIMEOUT_MS): Promise<T> {
   return Promise.race([
     promise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what}: no answer in ${TIMEOUT_MS} ms`)), TIMEOUT_MS)),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what}: no answer in ${ms} ms`)), ms)),
   ])
 }

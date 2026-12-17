@@ -59,6 +59,8 @@ defmodule LoomWeb.Router do
     get "/agents/:id/tree", AgentOutputController, :tree
     post "/agents/:id/canvas", CanvasController, :token
 
+    get "/plugins", AppPluginController, :index
+
     get "/layout", LayoutController, :show
     put "/layout", LayoutController, :update
 

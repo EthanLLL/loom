@@ -4,6 +4,9 @@ defmodule LoomWeb.AppPluginController do
   `web/loom-plugin.js` (`Loom.Apps`), which the browser's Loom imports before
   its UI loads (`frontend/src/extend/plugins.ts`).
 
+  `GET /api/plugins` lists them, asked by every page load before it imports
+  any, so a plugin `put` since runs at the next reload.
+
   Unauthenticated, as the icons are: `import()` sends no bearer token. The
   name is the hash of the file's bytes, so it is not guessed, and only an
   app's current plugin is served; an app's own page, on the apps' origin, is
@@ -11,6 +14,15 @@ defmodule LoomWeb.AppPluginController do
   a new name.
   """
   use LoomWeb, :controller
+
+  def index(conn, _params) do
+    plugins =
+      for %{plugin: plugin} = app <- Loom.Apps.list(),
+          plugin != nil,
+          do: Map.take(app, [:name, :title, :url, :plugin])
+
+    json(conn, %{plugins: plugins})
+  end
 
   def show(conn, %{"name" => name, "file" => file}) do
     with {:ok, path} <- Loom.Apps.plugin(name, file),
