@@ -1,9 +1,28 @@
 ---
 name: apps
-description: Make, change, reorder or remove a Loom app — a program with its own page in Loom's Apps grid (a dashboard, tracker, tool), optionally with a server and a scheduled job. Use when the user asks for an app, a dashboard or page they keep coming back to, something "every N hours" that should just be looked at ("做个 app", "做成 app", "看板", "dashboard", "tracker", "每天自动更新"), or to fix or change an existing app.
+description: Make, change, reorder or remove a Loom app. An app is how Loom is extended, made of any of four parts — a page in Loom's Apps grid, a server with an API, a scheduled job, and plugins that change Loom's own page in the browser (the sidebar, the chat, any component, background, theme, an overlay of its own) and can talk to the app's server and listen to Loom's events. Use when the user asks for an app, a dashboard or page they keep coming back to, something "every N hours" ("做个 app", "看板", "dashboard", "tracker", "每天自动更新"), wants Loom itself to look or work differently ("改 Loom 的界面", "侧边栏加个", "换个背景", "皮肤", "主题", "插件", "plugin"), a Loom page broke after such a change, or to fix or change an existing app.
 ---
 
 # apps: Loom's apps
+
+## What an app is
+
+An app is how anything is added to Loom. It has up to four parts, in any
+combination, all in its directory:
+
+| part | where | what it is |
+|---|---|---|
+| page | `web/` | its own page, in the Apps grid |
+| server | `server: …` | its API and its data, on the apps' origin |
+| job | `job:`, `schedule:` | a command on a schedule |
+| plugins | `web/loom-plugins/*.js` | code in **Loom's own page**: overrides any component, listens to Loom's events, calls the app's server |
+
+A dashboard is a page with a job. A skin is plugins alone. A feature of Loom
+itself is usually plugins with a server: say a companion in the sidebar,
+whose plugin overrides the sidebar to show it, listens to sessions changing,
+and fetches what it says and remembers from its app's API, while its page is
+where the user sets it up. Build such a thing as an app; do not edit Loom's
+code for it.
 
 ## How an app is served
 
@@ -133,17 +152,25 @@ $B rpc 'IO.inspect(Loom.Apps.delete("todo"))'        # units go, the directory t
   - for iPhone, `<link rel="apple-touch-icon" href="icon-180.png">`, a
     180×180 PNG. iOS ignores the manifest's icons and draws a letter instead.
 
-## A plugin for Loom itself
+## Plugins: the app inside Loom's page
 
-An app can also change **Loom's own page** in the browser: its look, any
-component, an overlay of its own. Those are the files in `web/loom-plugins/*.js`,
-each an ES module with `activate(api)`, which Loom runs in its page before
-the UI loads. Everything about writing one (the API, component names,
-bundling, switching one off, what to do when Loom changes) is in
-`$(dirname "$LOOM_ENV_FILE")/docs/plugins.md`; read it first. No `put` is
-needed: Loom reads them from disk at every page load, so tell the user to
-reload Loom. Agree with the user on what the plugin changes before writing
-it: it is in front of them on every page.
+Each file in `web/loom-plugins/*.js` is a plugin: an ES module with
+`activate(api)`, which Loom runs in its own page before the UI loads. It can
+replace or wrap any component, add styles and elements, and listen to what
+Loom's server pushes (sessions changing, the events of open chats). The API,
+component names, bundling, switching one off, calling the app's server, and
+what to do when Loom changes are in
+`$(dirname "$LOOM_ENV_FILE")/docs/plugins.md`; read it first.
+
+- No `put` is needed for plugins: Loom reads them from disk at every page
+  load, so tell the user to reload Loom. The app itself must be registered.
+- A plugin runs on **Loom's origin**, its server on the apps' origin: calling
+  the server is a cross-origin request, so the server handles CORS and
+  checks its own login. See "Talking to the app's server" in `docs/plugins.md`.
+- Agree with the user on what the plugin changes before writing it: it is in
+  front of them on every page.
+- If Loom's page is broken, a plugin is the first suspect: the user opens
+  Loom with `?safe=1` (no plugins run), and you fix or switch off the plugin.
 
 ## The job
 

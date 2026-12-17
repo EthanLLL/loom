@@ -133,6 +133,34 @@ character walking along the bottom), or render a tree of your own with
 `api.ReactDOM.createRoot`. Do not remove or move React's own nodes; hide them
 with CSS instead. `data-slot` attributes (shadcn's) are steady hooks for CSS.
 
+## Talking to the app's server
+
+A plugin is often the visible half of an app whose server holds the data and
+the logic. The plugin runs on Loom's origin and the server on the apps'
+origin, so every call is cross-origin:
+
+```js
+const r = await fetch(new URL("api/state", api.app.url), { credentials: "include" })
+```
+
+`api.app.url` is a convenience; a hardcoded address works as well, and so
+does any other API on the internet that allows it.
+
+- **CORS** is the server's to handle: answer the `OPTIONS` preflight and set
+  `Access-Control-Allow-Origin` to Loom's address (hardcoded is fine),
+  `Access-Control-Allow-Credentials: true` when cookies go along.
+- **Login.** The server checks its own login, as for its page: the user
+  signs in on the app's page, and that cookie, on the apps' origin, is what a
+  plugin's request carries. Loom's own login (a bearer token in Loom's page)
+  never reaches the app. The cookie goes with `credentials: "include"` when Loom and the apps' origin are one
+  site (`loom.example.com` and `apps.example.com`, or two ports of
+  `localhost`), which is the usual setup. A user not signed in gets a 401:
+  show a link to `api.app.url`, the app's page, where they sign in.
+- **Push.** A WebSocket is not subject to CORS; `EventSource` takes
+  `{ withCredentials: true }` and follows it.
+- The plugin and the app's page are on different origins and share no
+  storage; what both need is on the server.
+
 ## When something breaks
 
 - `?safe=1` in Loom's address loads no plugins, for a page a plugin has
@@ -160,6 +188,8 @@ writing a plugin can see what exists.
 
 ## Changes
 
+- **2026-12-17**: "Talking to the app's server" (CORS, login, push); no
+  interface change.
 - **2026-12-17**: an app's plugins are its `web/loom-plugins/*.js` (not
   `plugins/`, which a site's own scripts may be in), one plugin
   per file, read from disk at every page load (no `put`); renaming or moving
