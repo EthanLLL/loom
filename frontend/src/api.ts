@@ -732,8 +732,6 @@ export type AppInfo = {
   order: number
   url: string // on the apps' own origin, served by Caddy
   icon: string | null
-  // Its `web/loom-plugin.js`, Loom's copy; see `extend/plugins.ts`.
-  plugin: string | null
 }
 
 /** One of the user's machines, as `Loom.Nodes` describes it. */

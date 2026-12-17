@@ -136,11 +136,12 @@ $B rpc 'IO.inspect(Loom.Apps.delete("todo"))'        # units go, the directory t
 ## A plugin for Loom itself
 
 An app can also change **Loom's own page** in the browser: its look, any
-component, an overlay of its own. That is `web/loom-plugin.js`, an ES module
-with `activate(api)`, which Loom runs in its page before the UI loads.
-Everything about writing one (the API, component names, bundling, what to do
-when Loom changes) is in `$(dirname "$LOOM_ENV_FILE")/docs/plugins.md`; read
-it first. `put` the app after every change to the file, then tell the user to
+component, an overlay of its own. Those are the files in `web/plugins/*.js`,
+each an ES module with `activate(api)`, which Loom runs in its page before
+the UI loads. Everything about writing one (the API, component names,
+bundling, switching one off, what to do when Loom changes) is in
+`$(dirname "$LOOM_ENV_FILE")/docs/plugins.md`; read it first. No `put` is
+needed: Loom reads them from disk at every page load, so tell the user to
 reload Loom. Agree with the user on what the plugin changes before writing
 it: it is in front of them on every page.
 

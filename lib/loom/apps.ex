@@ -66,12 +66,14 @@ defmodule Loom.Apps do
 
   ## Plugins
 
-  An app's `web/loom-plugin.js` is code for the browser's Loom itself, run
-  in its page before the UI loads: it can override any component, listen to
-  what the server pushes, add styles (`docs/plugins.md`). It is copied the
-  way the icon is, to `app-plugins/<name>/<hash>.js`, served by
-  `LoomWeb.AppPluginController`, and a changed one runs from the browser's
-  next reload after the next `put`.
+  Each `web/plugins/*.js` of an app is a plugin: code for the browser's Loom
+  itself, run in its page before the UI loads (`docs/plugins.md`). Only
+  files right there count, so an app turns one of its plugins off by
+  renaming it (`x.js.off`) or moving it into a subdirectory. `plugins/0`
+  looks at the disk each time it is asked, which is once per page load: no
+  `put` is needed. Each is copied to `app-plugins/<name>/<hash>.js` and
+  served from there (`LoomWeb.AppPluginController`), so a changed plugin is
+  a new address and the old one may be cached forever.
 
   There is no HTTP API. Apps are made by an agent on the node itself, over
   `bin/loom rpc` — see the `apps` skill.
@@ -81,10 +83,8 @@ defmodule Loom.Apps do
   require Logger
 
   @name __MODULE__
-  # `icon`, `plugin`: the file names of the registry's copies, or nil.
-  @persisted ~w(name title order proxy port server idle memory job schedule icon plugin created_at)a
-  # What the registry keeps its own copy of, from the app's `web/`.
-  @copied [:icon, :plugin]
+  # `icon`: the file name of the registry's copy of its icon, or nil.
+  @persisted ~w(name title order proxy port server idle memory job schedule icon created_at)a
   @settable ~w(title proxy port server idle memory job schedule)a
   @memory "256M"
   @proxies ~w(api all)
@@ -104,7 +104,7 @@ defmodule Loom.Apps do
   def put(name, attrs \\ %{}, server \\ @name),
     do: GenServer.call(server, {:put, name, attrs}, 30_000)
 
-  @doc "Every app, in order, each with the `url` its page opens under, its `icon` and its `plugin`."
+  @doc "Every app, in order, each with the `url` its page opens under and its `icon`."
   def list(server \\ @name), do: GenServer.call(server, :list)
 
   @doc "One app, or `nil`."
@@ -123,11 +123,18 @@ defmodule Loom.Apps do
   The registry's copy of `name`'s icon, if `file` is the current one:
   `{:ok, path}`, else `:error`.
   """
-  def icon(name, file, server \\ @name), do: GenServer.call(server, {:copy, :icon, name, file})
+  def icon(name, file, server \\ @name), do: GenServer.call(server, {:icon, name, file})
 
-  @doc "The registry's copy of `name`'s plugin, as `icon/3` for its icon."
-  def plugin(name, file, server \\ @name),
-    do: GenServer.call(server, {:copy, :plugin, name, file})
+  @doc """
+  Every app's plugins, as they are on disk now: the apps in order, each
+  one's files by name. Each is `%{id: "<app>/<file without .js>", name:
+  <the same without a leading "10-">, app:, title:, url:, src:}`, `src` being
+  the address of Loom's copy.
+  """
+  def plugins(server \\ @name), do: GenServer.call(server, :plugins, 30_000)
+
+  @doc "Loom's copy of one of `name`'s plugins, by its file name: `{:ok, path}` or `:error`."
+  def plugin(name, file, server \\ @name), do: GenServer.call(server, {:plugin, name, file})
 
   @doc "The apps' own origin (`LOOM_APPS_URL`): their URLs are absolute there."
   def origin, do: config(:origin)
@@ -177,7 +184,7 @@ defmodule Loom.Apps do
   def handle_continue(:sync, state) do
     sync_all(state)
     serve(state, :boot)
-    {:noreply, keep_copies(state)}
+    {:noreply, keep_icons(state)}
   end
 
   @impl true
@@ -187,7 +194,7 @@ defmodule Loom.Apps do
     with :ok <- check_name(name),
          {:ok, app} <- build(old, name, attrs, state),
          :ok <- check_dir(app) do
-      app = keep_copied(app, state)
+      app = keep_icon(app, state)
       state = save(put_in(state.apps[name], app))
       install(app, state)
       serve(state)
@@ -199,10 +206,30 @@ defmodule Loom.Apps do
 
   def handle_call(:list, _from, state), do: {:reply, ordered(state), state}
 
-  def handle_call({:copy, kind, name, file}, _from, state) do
+  def handle_call(:plugins, _from, state) do
+    apps = ordered(state)
+    root = plugins_dir(state)
+
+    with {:ok, dirs} <- File.ls(root) do
+      names = MapSet.new(apps, & &1.name)
+      for d <- dirs, not MapSet.member?(names, d), do: File.rm_rf(Path.join(root, d))
+    end
+
+    {:reply, Enum.flat_map(apps, &keep_plugins(&1, root)), state}
+  end
+
+  def handle_call({:plugin, name, file}, _from, state) do
+    path = Path.join([plugins_dir(state), name, file])
+
+    if Map.has_key?(state.apps, name) and file =~ ~r/\A[0-9a-f]{16}\.js\z/ and File.regular?(path),
+      do: {:reply, {:ok, path}, state},
+      else: {:reply, :error, state}
+  end
+
+  def handle_call({:icon, name, file}, _from, state) do
     case state.apps do
-      %{^name => %{^kind => ^file}} when is_binary(file) ->
-        {:reply, {:ok, Path.join([copies_dir(state, kind), name, file])}, state}
+      %{^name => %{icon: ^file}} when is_binary(file) ->
+        {:reply, {:ok, Path.join([icons_dir(state), name, file])}, state}
 
       _ ->
         {:reply, :error, state}
@@ -218,7 +245,8 @@ defmodule Loom.Apps do
       %{^name => _} ->
         uninstall(name, state)
         trash(name)
-        for kind <- @copied, do: File.rm_rf(Path.join(copies_dir(state, kind), name))
+        File.rm_rf(Path.join(icons_dir(state), name))
+        File.rm_rf(Path.join(plugins_dir(state), name))
         state = state |> Map.update!(:apps, &Map.delete(&1, name)) |> renumber() |> save()
         serve(state)
         {:reply, :ok, broadcast(state)}
@@ -290,7 +318,6 @@ defmodule Loom.Apps do
               (state.apps |> Map.values() |> Enum.map(& &1.order) |> Enum.max(fn -> 0 end)) + 1,
             server: nil,
             icon: nil,
-            plugin: nil,
             idle: nil,
             memory: nil,
             job: nil,
@@ -358,51 +385,87 @@ defmodule Loom.Apps do
     state.apps |> Map.values() |> Enum.sort_by(&{&1.order, &1.name}) |> Enum.map(&public/1)
   end
 
-  # The copies' addresses are Loom's own, relative: the browser and the iOS
-  # app each resolve them against the Loom they are talking to.
+  # The icon's address is Loom's own, relative: the browser and the iOS app
+  # each resolve it against the Loom they are talking to.
   defp public(app) do
     Map.merge(app, %{
       url: "#{origin()}/apps/#{app.name}/",
-      icon: app.icon && "/app-icons/#{app.name}/#{app.icon}",
-      plugin: app.plugin && "/app-plugins/#{app.name}/#{app.plugin}"
+      icon: app.icon && "/app-icons/#{app.name}/#{app.icon}"
     })
   end
 
-  defp copies_dir(state, :icon), do: Path.join(Path.dirname(state.path), "app-icons")
-  defp copies_dir(state, :plugin), do: Path.join(Path.dirname(state.path), "app-plugins")
+  defp icons_dir(state), do: Path.join(Path.dirname(state.path), "app-icons")
+  defp plugins_dir(state), do: Path.join(Path.dirname(state.path), "app-plugins")
 
-  defp sources(name, :icon), do: icons(name)
+  # The app's plugins on disk now, each copied under its hash if it is not
+  # yet; copies of files no longer there go.
+  defp keep_plugins(app, root) do
+    src = Path.join([dir(app.name), "web", "plugins"])
+    dir = Path.join(root, app.name)
 
-  defp sources(name, :plugin) do
-    if File.regular?(Path.join([dir(name), "web", "loom-plugin.js"])),
-      do: ["loom-plugin.js"],
-      else: []
+    files =
+      case File.ls(src) do
+        {:ok, names} ->
+          names
+          |> Enum.filter(&(&1 =~ ~r/\A[^.].*\.js\z/ and File.regular?(Path.join(src, &1))))
+          |> Enum.sort()
+
+        _ ->
+          []
+      end
+
+    plugins =
+      for file <- files, {:ok, bytes} <- [File.read(Path.join(src, file))] do
+        hash = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+        copy = Path.join(dir, hash <> ".js")
+
+        unless File.regular?(copy) do
+          File.mkdir_p!(dir)
+          File.write!(copy <> ".tmp", bytes)
+          File.rename!(copy <> ".tmp", copy)
+        end
+
+        stem = Path.rootname(file)
+
+        %{
+          id: "#{app.name}/#{stem}",
+          name: String.replace(stem, ~r/\A\d+[-_]/, ""),
+          app: app.name,
+          title: app.title,
+          url: app.url,
+          src: "/app-plugins/#{app.name}/#{hash}.js"
+        }
+      end
+
+    keep = MapSet.new(plugins, &Path.basename(&1.src))
+
+    with {:ok, copies} <- File.ls(dir) do
+      for c <- copies, not MapSet.member?(keep, c), do: File.rm(Path.join(dir, c))
+      if MapSet.size(keep) == 0, do: File.rmdir(dir)
+    end
+
+    plugins
   end
 
-  # Every app's copies taken afresh, and those of apps no longer here gone:
-  # at boot, after a deploy or a file changed without a `put`.
-  defp keep_copies(state) do
-    apps = Map.new(state.apps, fn {name, app} -> {name, keep_copied(app, state)} end)
+  # Every app's icon copied afresh, and the copies of apps no longer here
+  # gone: at boot, after a deploy or an icon changed without a `put`.
+  defp keep_icons(state) do
+    apps = Map.new(state.apps, fn {name, app} -> {name, keep_icon(app, state)} end)
 
-    for kind <- @copied,
-        {:ok, dirs} <- [File.ls(copies_dir(state, kind))],
-        d <- dirs,
-        not Map.has_key?(apps, d) do
-      File.rm_rf(Path.join(copies_dir(state, kind), d))
+    with {:ok, dirs} <- File.ls(icons_dir(state)) do
+      for d <- dirs, not Map.has_key?(apps, d), do: File.rm_rf(Path.join(icons_dir(state), d))
     end
 
     if apps == state.apps, do: state, else: save(%{state | apps: apps})
   end
 
-  defp keep_copied(app, state), do: Enum.reduce(@copied, app, &keep_copy(&2, &1, state))
-
-  # The registry's copy of one of the app's files, named by its bytes, so a
-  # new version is a new address and the old one may be cached forever.
-  defp keep_copy(app, kind, state) do
-    dir = Path.join(copies_dir(state, kind), app.name)
+  # The registry's copy of the app's favicon, named by its bytes, so a new
+  # icon is a new address and the old one may be cached forever.
+  defp keep_icon(app, state) do
+    dir = Path.join(icons_dir(state), app.name)
 
     file =
-      with [rel | _] <- sources(app.name, kind),
+      with [rel | _] <- icons(app.name),
            {:ok, bytes} <- File.read(Path.join([dir(app.name), "web", rel])) do
         hash = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) |> binary_part(0, 16)
         file = hash <> String.downcase(Path.extname(rel))
@@ -424,7 +487,7 @@ defmodule Loom.Apps do
       if file == nil, do: File.rmdir(dir)
     end
 
-    Map.put(app, kind, file)
+    %{app | icon: file}
   end
 
   # The page's own favicon, so one file is both: the first `<link rel="icon">`

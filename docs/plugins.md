@@ -1,7 +1,7 @@
 # Plugins
 
-A plugin is an app's `web/loom-plugin.js`: code that runs in the browser's
-Loom itself, not in the app's own page. It can replace or wrap any component
+A plugin is a file in an app's `web/plugins/`, such as
+`web/plugins/10-bg.js`: code that runs in the browser's Loom itself, not in the app's own page. It can replace or wrap any component
 of the UI, listen to what the server pushes, add styles, and put anything it
 likes on the page. Loom has a single user, and an app's server can do anything
 on the host already, so a plugin gets the whole page: there is no sandbox and
@@ -13,7 +13,7 @@ is native and changes there are features of the app.
 ## Writing one
 
 ```js
-// ~/.loom/apps/<name>/web/loom-plugin.js
+// ~/.loom/apps/<name>/web/plugins/main.js
 export function activate(api) {
   const h = api.React.createElement
 
@@ -31,13 +31,25 @@ export function activate(api) {
 }
 ```
 
-Then `put` the app (`Loom.Apps.put("<name>", %{})`, see the `apps` skill):
-Loom keeps its own copy of the file, as it does the icon, and the browser runs
-it from its **next reload**. Every change to the file needs a `put` and a
-reload.
+The browser runs it from its **next reload**: every page load asks Loom for
+the plugins as they are on disk, so there is nothing to `put` or restart.
+The app must be registered (the `apps` skill).
 
-`loom-plugin.js` is one ES module, imported from Loom's own origin. It is a
-copy, so relative `import`s of other files do not work. Bundle everything into
+**One file or several.** One file may override as much as it likes. Split a
+feature into a file of its own when it should be switched on and off by
+itself: each file is a plugin, with its own row and switch in Settings →
+Plugins, and its own failures.
+
+- Only `web/plugins/*.js` itself counts, by name order (`10-bg.js`,
+  `20-icon.js`); the row's name drops the `10-`. A file with another suffix,
+  a hidden one, or one in a subdirectory is not a plugin.
+- So **an app switches one of its plugins off** for every device by renaming
+  it (`20-icon.js.off`) or moving it into a subdirectory (`plugins/off/`),
+  and back on by undoing that. A switch in the app's own page can do it
+  through its server. Settings → Plugins is a switch for one device only.
+
+Each file is one ES module, imported from Loom's own origin. It is a copy,
+so relative `import`s of other files do not work. Bundle everything into
 one file, and fetch images and data through `api.asset(path)`, which
 points into the app's `web/` on the apps' origin. **Never bundle React**: use
 `api.React`. A second React breaks hooks in everything it renders. With JSX:
@@ -45,7 +57,7 @@ points into the app's `web/` on the apps' origin. **Never bundle React**: use
 ```js
 // src/plugin.jsx; esbuild src/plugin.jsx --bundle --format=esm
 //   --jsx-factory=React.createElement --jsx-fragment=React.Fragment
-//   --outfile=web/loom-plugin.js
+//   --outfile=web/plugins/main.js
 let React
 export function activate(api) {
   React = api.React
@@ -65,6 +77,7 @@ without it.
 | | |
 |---|---|
 | `api.app` | `{ name, title, url }` of the plugin's app |
+| `api.plugin` | `{ id, name }`: `id` is `<app>/<file without .js>` |
 | `api.React` | Loom's React |
 | `api.ReactDOM` | `{ createRoot, createPortal }`, for something of your own outside Loom's tree |
 | `api.override(name, render)` | replace the component `name`; only while `activate` runs |
@@ -91,8 +104,8 @@ or not render at all. It can use hooks.
 - **Props** are whatever the component takes today: read its source. They
   are not a stable contract; see "When Loom changes" below.
 - **Several plugins** may override one component. They stack in the Apps
-  grid's order: the first app's override is innermost, and the next one's
-  `Original` is it.
+  grid's order, and an app's files in name order: the first plugin's
+  override is innermost, and the next one's `Original` is it.
 - **A throw** while rendering an override falls back to its `Original`, in
   that place on the page, until the next reload. Settings → Plugins shows
   which plugin failed where, and the error is in the console.
@@ -134,7 +147,7 @@ kept working the way a monorepo keeps its callers working: whoever changes a
 component in `frontend/src` greps the plugins on this host,
 
 ```sh
-rg -l '<ComponentName>' ~/.loom/apps/*/web/loom-plugin.js ~/.loom/apps/*/src 2>/dev/null
+rg -l '<ComponentName>' ~/.loom/apps/*/web/plugins ~/.loom/apps/*/src 2>/dev/null
 ```
 
 and fixes them in the same change. A Loom that is someone else's (another
@@ -146,6 +159,9 @@ writing a plugin can see what exists.
 
 ## Changes
 
+- **2026-12-17**: an app's plugins are its `web/plugins/*.js`, one plugin
+  per file, read from disk at every page load (no `put`); renaming or moving
+  one switches it off. `api.plugin`. `web/loom-plugin.js` is gone.
 - **2026-12-17**: plugins. `web/loom-plugin.js` with `activate(api)`;
   `override`, `on` (`session`, `event`, `apps`), `css`, `asset`, `React`,
   `ReactDOM`; every component overridable by name; `?safe=1`; Settings →

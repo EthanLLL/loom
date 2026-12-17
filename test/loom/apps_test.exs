@@ -201,37 +201,42 @@ defmodule Loom.AppsTest do
     refute File.exists?(Path.join(icons, a))
   end
 
-  test "its plugin is a copy of web/loom-plugin.js, taken at each put", %{name: s, path: path} do
+  test "its plugins are web/plugins/*.js as they are now, in name order", %{name: s, path: path} do
     a = page(uniq("a"))
-    plugins = Path.join(Path.dirname(path), "app-plugins")
-    file = Path.join([Apps.dir(a), "web", "loom-plugin.js"])
-    {:ok, %{plugin: nil}} = Apps.put(a, %{}, s)
+    plugins = Path.join([Apps.dir(a), "web", "plugins"])
+    copies = Path.join([Path.dirname(path), "app-plugins", a])
+    {:ok, _} = Apps.put(a, %{}, s)
+    assert Apps.plugins(s) == []
 
-    File.write!(file, "export function activate() {}")
-    assert [%{plugin: nil}] = Apps.list(s)
-    {:ok, %{plugin: "/app-plugins/" <> rest}} = Apps.put(a, %{}, s)
-    [^a, js] = String.split(rest, "/")
-    assert js =~ ~r/\A[0-9a-f]{16}\.js\z/
-    assert {:ok, copy} = Apps.plugin(a, js, s)
-    assert File.read!(copy) == "export function activate() {}"
-    # Not its icon's address.
-    assert Apps.icon(a, js, s) == :error
+    File.mkdir_p!(Path.join(plugins, "off"))
+    File.write!(Path.join(plugins, "20-icon.js"), "icon")
+    File.write!(Path.join(plugins, "10-bg.js"), "bg")
+    # Not plugins: another suffix, hidden, in a subdirectory.
+    File.write!(Path.join(plugins, "30-x.js.off"), "x")
+    File.write!(Path.join(plugins, ".tmp.js"), "x")
+    File.write!(Path.join(plugins, "off/40-y.js"), "y")
 
-    File.write!(file, "export function activate(api) {}")
-    {:ok, %{plugin: "/app-plugins/" <> rest}} = Apps.put(a, %{}, s)
-    [^a, js2] = String.split(rest, "/")
-    assert js2 != js
-    assert File.ls!(Path.join(plugins, a)) == [js2]
-    assert Apps.plugin(a, js, s) == :error
+    # No put: the disk as it is.
+    assert [%{id: id1, name: "bg", app: ^a, src: src1}, %{name: "icon"}] = Apps.plugins(s)
+    assert id1 == "#{a}/10-bg"
+    file = Path.basename(src1)
+    assert file =~ ~r/\A[0-9a-f]{16}\.js\z/
+    assert {:ok, copy} = Apps.plugin(a, file, s)
+    assert File.read!(copy) == "bg"
 
-    File.rm!(file)
-    assert {:ok, %{plugin: nil}} = Apps.put(a, %{}, s)
-    refute File.exists?(Path.join(plugins, a))
+    # Changed: a new copy, the old one gone.
+    File.write!(Path.join(plugins, "10-bg.js"), "bg2")
+    assert [%{src: src2}, _] = Apps.plugins(s)
+    assert src2 != src1
+    assert Apps.plugin(a, file, s) == :error
 
-    File.write!(file, "export function activate() {}")
-    {:ok, %{plugin: "/app-plugins/" <> _}} = Apps.put(a, %{}, s)
+    # Switched off by the app: renamed.
+    File.rename!(Path.join(plugins, "20-icon.js"), Path.join(plugins, "20-icon.js.off"))
+    assert [%{name: "bg"}] = Apps.plugins(s)
+    assert length(File.ls!(copies)) == 1
+
     assert :ok = Apps.delete(a, s)
-    refute File.exists?(Path.join(plugins, a))
+    refute File.exists?(copies)
   end
 
   test "boot copies every app's icon afresh; delete removes it", %{units: units} do

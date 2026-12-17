@@ -15,8 +15,7 @@ import {
 } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import type { AppInfo } from "./api"
-import { loaded, offHere, safe, setOffHere } from "./extend/plugins"
+import { fetchPlugins, loaded, offHere, safe, setOffHere, type Plugin } from "./extend/plugins"
 import { failures, onFailure } from "./extend/registry"
 import type { Push } from "./push"
 import { SecurityPanel } from "./Security"
@@ -45,12 +44,10 @@ export function SettingsDialog({
   open,
   onOpenChange,
   push,
-  apps,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   push: Push
-  apps: AppInfo[]
 }) {
   const [section, setSection] = useState<Section>("general")
   const narrow = useNarrow()
@@ -109,7 +106,7 @@ export function SettingsDialog({
             </header>
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5 max-sm:px-3">
               {section === "general" && <General push={push} />}
-              {section === "plugins" && <Plugins apps={apps} />}
+              {section === "plugins" && <Plugins />}
               {section === "sign-in" && <SecurityPanel />}
             </div>
           </main>
@@ -169,23 +166,49 @@ function General({ push }: { push: Push }) {
 }
 
 /**
- * Each app's plugin and what it did at this page load. Turning one off or on
- * takes a reload, as does a plugin added or changed since: they run before
- * the UI loads (`extend/plugins.ts`).
+ * Every plugin, by app, and what it did at this page load: the list as it is
+ * now, asked afresh, against what this page runs. Turning one off or on
+ * takes a reload, as does one its app added, changed or switched off since:
+ * they run before the UI loads (`extend/plugins.ts`).
  */
-function Plugins({ apps }: { apps: AppInfo[] }) {
+function Plugins() {
   const [, rerender] = useReducer((n: number) => n + 1, 0)
+  const [now, setNow] = useState<Plugin[] | null>(null)
   useEffect(() => onFailure(rerender), [])
+  useEffect(() => {
+    let live = true
+    fetchPlugins().then((list) => live && setNow(list ?? [...loaded.values()].map((l) => l.plugin)))
+    return () => {
+      live = false
+    }
+  }, [])
+  if (now === null) return null
+
   const off = offHere()
-  const withPlugin = apps.filter((a) => a.plugin || loaded.has(a.name))
-  // What this page runs, and what a reload would: a plugin added, changed,
-  // removed, or switched since.
-  const ran = (a: AppInfo) => {
-    const l = loaded.get(a.name)
-    return l && l.state !== "off" ? l.plugin : null
+  // Those this page runs and those a reload would; gone ones too, until then.
+  const shown = [...now, ...[...loaded.values()].map((l) => l.plugin).filter((p) => !now.some((n) => n.id === p.id))]
+  const ran = (p: Plugin) => {
+    const l = loaded.get(p.id)
+    return l && l.state !== "off" ? l.plugin.src : null
   }
-  const wants = (a: AppInfo) => (a.plugin && !off.has(a.name) ? a.plugin : null)
-  const stale = withPlugin.some((a) => ran(a) !== wants(a))
+  const wants = (p: Plugin) => {
+    const n = now.find((x) => x.id === p.id)
+    return n && !off.has(p.id) ? n.src : null
+  }
+  const stale = !safe && shown.some((p) => ran(p) !== wants(p))
+  const apps = [...new Map(shown.map((p) => [p.app, p.title])).entries()]
+
+  const hint = (p: Plugin) => {
+    const crashed = failures.filter((f) => f.plugin === p.id)
+    const state = loaded.get(p.id)?.state
+    if (!now.some((n) => n.id === p.id)) return "Its app has switched it off; it stops at the next reload."
+    if (crashed.length > 0)
+      return `Failed in ${[...new Set(crashed.map((f) => f.component))].join(", ")}: ${String(crashed[0].error)}`
+    if (off.has(p.id)) return "Off on this device."
+    if (safe) return "Not running: safe mode."
+    if (state === "on" && ran(p) === wants(p)) return "Running in this page."
+    return "Runs from the next reload."
+  }
 
   return (
     <>
@@ -194,44 +217,34 @@ function Plugins({ apps }: { apps: AppInfo[] }) {
           Safe mode: this page loaded without plugins. Open Loom without <code>?safe=1</code> to run them.
         </p>
       )}
-      {withPlugin.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No app has a plugin. An app's <code>web/loom-plugin.js</code> is one: code in this page, which can change any
-          part of Loom's look.
+          No app has a plugin. Each <code>web/plugins/*.js</code> of an app is one: code in this page, which can
+          change any part of Loom's look.
         </p>
       ) : (
-        <div className="flex flex-col divide-y rounded-xl border">
-          {withPlugin.map((a) => {
-            const crashed = failures.filter((f) => f.plugin === a.name)
-            const state = loaded.get(a.name)?.state
-            const hint =
-              a.plugin === null
-                ? "Its plugin is gone; reload to stop running it."
-                : crashed.length > 0
-                  ? `Failed in ${[...new Set(crashed.map((f) => f.component))].join(", ")}: ${String(crashed[0].error)}`
-                  : state === "on"
-                    ? "Running in this page."
-                    : off.has(a.name)
-                      ? "Off on this device."
-                      : safe
-                        ? "Not running: safe mode."
-                        : "Runs from the next reload."
-            return (
-              <Row key={a.name} title={a.title} hint={hint}>
-                <Switch
-                  checked={a.plugin !== null && !off.has(a.name)}
-                  disabled={a.plugin === null}
-                  onCheckedChange={(on: boolean) => {
-                    setOffHere(a.name, !on)
-                    rerender()
-                  }}
-                />
-              </Row>
-            )
-          })}
-        </div>
+        apps.map(([app, title]) => (
+          <section key={app} className="flex flex-col gap-2">
+            <h3 className="px-1 text-sm font-medium text-muted-foreground">{title}</h3>
+            <div className="flex flex-col divide-y rounded-xl border">
+              {shown
+                .filter((p) => p.app === app)
+                .map((p) => (
+                  <Row key={p.id} title={p.name} hint={hint(p)}>
+                    <Switch
+                      checked={!off.has(p.id)}
+                      onCheckedChange={(on: boolean) => {
+                        setOffHere(p.id, !on)
+                        rerender()
+                      }}
+                    />
+                  </Row>
+                ))}
+            </div>
+          </section>
+        ))
       )}
-      {stale && !safe && (
+      {stale && (
         <div className="flex items-center gap-3">
           <span className="text-sm text-muted-foreground">Changes take effect when the page reloads.</span>
           <Button size="sm" variant="outline" onClick={() => location.reload()}>
