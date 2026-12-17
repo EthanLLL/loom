@@ -66,10 +66,11 @@ defmodule Loom.Apps do
 
   ## Plugins
 
-  Each `web/plugins/*.js` of an app is a plugin: code for the browser's Loom
-  itself, run in its page before the UI loads (`docs/plugins.md`). Only
-  files right there count, so an app turns one of its plugins off by
-  renaming it (`x.js.off`) or moving it into a subdirectory. `plugins/0`
+  Each `web/loom-plugins/*.js` of an app is a plugin (not `plugins/`, which a
+  site's own scripts may be in): code for the browser's Loom itself, run in
+  its page before the UI loads (`docs/plugins.md`). Only files right there
+  count, so an app turns one of its plugins off by renaming it (`x.js.off`)
+  or moving it into a subdirectory. `plugins/0`
   looks at the disk each time it is asked, which is once per page load: no
   `put` is needed. Each is copied to `app-plugins/<name>/<hash>.js` and
   served from there (`LoomWeb.AppPluginController`), so a changed plugin is
@@ -400,7 +401,7 @@ defmodule Loom.Apps do
   # The app's plugins on disk now, each copied under its hash if it is not
   # yet; copies of files no longer there go.
   defp keep_plugins(app, root) do
-    src = Path.join([dir(app.name), "web", "plugins"])
+    src = Path.join([dir(app.name), "web", "loom-plugins"])
     dir = Path.join(root, app.name)
 
     files =

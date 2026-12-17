@@ -219,7 +219,7 @@ function Plugins() {
       )}
       {shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No app has a plugin. Each <code>web/plugins/*.js</code> of an app is one: code in this page, which can
+          No app has a plugin. Each <code>web/loom-plugins/*.js</code> of an app is one: code in this page, which can
           change any part of Loom's look.
         </p>
       ) : (

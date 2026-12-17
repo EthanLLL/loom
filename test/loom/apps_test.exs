@@ -201,9 +201,9 @@ defmodule Loom.AppsTest do
     refute File.exists?(Path.join(icons, a))
   end
 
-  test "its plugins are web/plugins/*.js as they are now, in name order", %{name: s, path: path} do
+  test "its plugins are web/loom-plugins/*.js as they are now, in name order", %{name: s, path: path} do
     a = page(uniq("a"))
-    plugins = Path.join([Apps.dir(a), "web", "plugins"])
+    plugins = Path.join([Apps.dir(a), "web", "loom-plugins"])
     copies = Path.join([Path.dirname(path), "app-plugins", a])
     {:ok, _} = Apps.put(a, %{}, s)
     assert Apps.plugins(s) == []

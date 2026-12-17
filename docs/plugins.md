@@ -1,7 +1,8 @@
 # Plugins
 
-A plugin is a file in an app's `web/plugins/`, such as
-`web/plugins/10-bg.js`: code that runs in the browser's Loom itself, not in the app's own page. It can replace or wrap any component
+A plugin is a file in an app's `web/loom-plugins/`, such as
+`web/loom-plugins/10-bg.js`: code that runs in the browser's Loom itself,
+not in the app's own page. It can replace or wrap any component
 of the UI, listen to what the server pushes, add styles, and put anything it
 likes on the page. Loom has a single user, and an app's server can do anything
 on the host already, so a plugin gets the whole page: there is no sandbox and
@@ -13,7 +14,7 @@ is native and changes there are features of the app.
 ## Writing one
 
 ```js
-// ~/.loom/apps/<name>/web/plugins/main.js
+// ~/.loom/apps/<name>/web/loom-plugins/main.js
 export function activate(api) {
   const h = api.React.createElement
 
@@ -40,11 +41,11 @@ feature into a file of its own when it should be switched on and off by
 itself: each file is a plugin, with its own row and switch in Settings →
 Plugins, and its own failures.
 
-- Only `web/plugins/*.js` itself counts, by name order (`10-bg.js`,
+- Only `web/loom-plugins/*.js` itself counts, by name order (`10-bg.js`,
   `20-icon.js`); the row's name drops the `10-`. A file with another suffix,
   a hidden one, or one in a subdirectory is not a plugin.
 - So **an app switches one of its plugins off** for every device by renaming
-  it (`20-icon.js.off`) or moving it into a subdirectory (`plugins/off/`),
+  it (`20-icon.js.off`) or moving it into a subdirectory (`loom-plugins/off/`),
   and back on by undoing that. A switch in the app's own page can do it
   through its server. Settings → Plugins is a switch for one device only.
 
@@ -57,7 +58,7 @@ points into the app's `web/` on the apps' origin. **Never bundle React**: use
 ```js
 // src/plugin.jsx; esbuild src/plugin.jsx --bundle --format=esm
 //   --jsx-factory=React.createElement --jsx-fragment=React.Fragment
-//   --outfile=web/plugins/main.js
+//   --outfile=web/loom-plugins/main.js
 let React
 export function activate(api) {
   React = api.React
@@ -147,7 +148,7 @@ kept working the way a monorepo keeps its callers working: whoever changes a
 component in `frontend/src` greps the plugins on this host,
 
 ```sh
-rg -l '<ComponentName>' ~/.loom/apps/*/web/plugins ~/.loom/apps/*/src 2>/dev/null
+rg -l '<ComponentName>' ~/.loom/apps/*/web/loom-plugins ~/.loom/apps/*/src 2>/dev/null
 ```
 
 and fixes them in the same change. A Loom that is someone else's (another
@@ -159,7 +160,8 @@ writing a plugin can see what exists.
 
 ## Changes
 
-- **2026-12-17**: an app's plugins are its `web/plugins/*.js`, one plugin
+- **2026-12-17**: an app's plugins are its `web/loom-plugins/*.js` (not
+  `plugins/`, which a site's own scripts may be in), one plugin
   per file, read from disk at every page load (no `put`); renaming or moving
   one switches it off. `api.plugin`. `web/loom-plugin.js` is gone.
 - **2026-12-17**: plugins. `web/loom-plugin.js` with `activate(api)`;

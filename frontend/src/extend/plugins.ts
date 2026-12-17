@@ -6,7 +6,7 @@ import { on, type LoomEvents } from "./bus"
 import { fail, override, seal, unmatched, type Override } from "./registry"
 
 /**
- * Plugins: each `web/plugins/*.js` of an app, run in the browser's Loom
+ * Plugins: each `web/loom-plugins/*.js` of an app, run in the browser's Loom
  * itself, with the whole page in reach — Loom is single-tenant, and an app's
  * server can do anything already. `docs/plugins.md` is the guide for writing
  * one.

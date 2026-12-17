@@ -7,9 +7,9 @@ defmodule LoomWeb.AppPluginControllerTest do
   setup %{conn: conn} do
     name = "plugin-#{System.unique_integer([:positive])}"
     web = Path.join(Apps.dir(name), "web")
-    File.mkdir_p!(Path.join(web, "plugins"))
+    File.mkdir_p!(Path.join(web, "loom-plugins"))
     File.write!(Path.join(web, "index.html"), "<p>x</p>")
-    File.write!(Path.join(web, "plugins/10-bg.js"), "export function activate() {}")
+    File.write!(Path.join(web, "loom-plugins/10-bg.js"), "export function activate() {}")
 
     on_exit(fn ->
       Apps.delete(name)
