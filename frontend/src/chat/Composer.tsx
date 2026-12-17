@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, ArrowUp02Icon, PlusSignIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -255,14 +255,7 @@ export function Composer({
               wraps onto a second line when the box is narrow, and a
               textarea's cannot be cut short with an ellipsis. Over the text's
               place in the grid, with the same padding. */}
-          {text === "" && (
-            <span
-              aria-hidden
-              className="pointer-events-none min-w-0 truncate self-center px-1.5 text-base text-muted-foreground [grid-area:input]"
-            >
-              {hint}
-            </span>
-          )}
+          {text === "" && <ComposerHint busy={busy}>{hint}</ComposerHint>}
 
           <input
             ref={picker}
@@ -393,5 +386,18 @@ function ModelPicker({
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** The empty box's words: what sending would do now (`busy`: steer the turn running). */
+function ComposerHint({ busy, children }: { busy: boolean; children: ReactNode }) {
+  return (
+    <span
+      aria-hidden
+      data-busy={busy || undefined}
+      className="pointer-events-none min-w-0 truncate self-center px-1.5 text-base text-muted-foreground [grid-area:input]"
+    >
+      {children}
+    </span>
   )
 }
