@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Channel } from "phoenix"
+import { emit } from "./extend/bus"
 import { getSocket } from "./socket"
 import type { AgentFile } from "./api"
 import {
@@ -125,7 +126,10 @@ export function useAgent(
       const fresh = event.seq > lastSeqRef.current
       lastSeqRef.current = Math.max(lastSeqRef.current, event.seq)
       setTranscript((t) => applyEvent(t, event))
-      if (fresh) onLiveRef.current?.(event)
+      if (fresh) {
+        onLiveRef.current?.(event)
+        emit("event", { session: sessionId, event })
+      }
     })
 
     channel.on("delta", (delta: AgentDelta) => {

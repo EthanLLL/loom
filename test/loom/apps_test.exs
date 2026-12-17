@@ -201,6 +201,39 @@ defmodule Loom.AppsTest do
     refute File.exists?(Path.join(icons, a))
   end
 
+  test "its plugin is a copy of web/loom-plugin.js, taken at each put", %{name: s, path: path} do
+    a = page(uniq("a"))
+    plugins = Path.join(Path.dirname(path), "app-plugins")
+    file = Path.join([Apps.dir(a), "web", "loom-plugin.js"])
+    {:ok, %{plugin: nil}} = Apps.put(a, %{}, s)
+
+    File.write!(file, "export function activate() {}")
+    assert [%{plugin: nil}] = Apps.list(s)
+    {:ok, %{plugin: "/app-plugins/" <> rest}} = Apps.put(a, %{}, s)
+    [^a, js] = String.split(rest, "/")
+    assert js =~ ~r/\A[0-9a-f]{16}\.js\z/
+    assert {:ok, copy} = Apps.plugin(a, js, s)
+    assert File.read!(copy) == "export function activate() {}"
+    # Not its icon's address.
+    assert Apps.icon(a, js, s) == :error
+
+    File.write!(file, "export function activate(api) {}")
+    {:ok, %{plugin: "/app-plugins/" <> rest}} = Apps.put(a, %{}, s)
+    [^a, js2] = String.split(rest, "/")
+    assert js2 != js
+    assert File.ls!(Path.join(plugins, a)) == [js2]
+    assert Apps.plugin(a, js, s) == :error
+
+    File.rm!(file)
+    assert {:ok, %{plugin: nil}} = Apps.put(a, %{}, s)
+    refute File.exists?(Path.join(plugins, a))
+
+    File.write!(file, "export function activate() {}")
+    {:ok, %{plugin: "/app-plugins/" <> _}} = Apps.put(a, %{}, s)
+    assert :ok = Apps.delete(a, s)
+    refute File.exists?(Path.join(plugins, a))
+  end
+
   test "boot copies every app's icon afresh; delete removes it", %{units: units} do
     path = Path.join(Path.dirname(units), "boot.json")
     icons = Path.join(Path.dirname(path), "app-icons")

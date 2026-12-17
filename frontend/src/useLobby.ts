@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Channel } from "phoenix"
+import { emit } from "./extend/bus"
+import { appsArrived } from "./extend/plugins"
 import { getSocket } from "./socket"
 import type { AgentInfo, AppInfo, Device, SearchHit } from "./api"
 
@@ -100,11 +102,17 @@ export function useLobby(enabled: boolean, watching: Watching | null = null): Lo
     let leaveWhenJoined = false
 
     const channel = getSocket().channel("agents")
-    channel.on("session", upsert)
+    channel.on("session", (session: AgentInfo) => {
+      upsert(session)
+      emit("session", session)
+    })
     channel.on("removed", ({ id }: { id: string }) => drop(id))
     channel.on("node", upsertDevice)
     channel.on("node_removed", ({ id }: { id: string }) => dropDevice(id))
-    channel.on("apps", ({ apps }: { apps: AppInfo[] }) => setApps(apps))
+    channel.on("apps", ({ apps }: { apps: AppInfo[] }) => {
+      setApps(apps)
+      appsArrived(apps)
+    })
     channel.on("directory_order", ({ order }: { order: string[] }) => setDirectoryOrder(order))
 
     channel
@@ -121,6 +129,7 @@ export function useLobby(enabled: boolean, watching: Watching | null = null): Lo
         setById(new Map(sessions.map((s) => [s.id, s])))
         setDevices(new Map((nodes ?? []).map((d) => [d.id, d])))
         setApps(apps ?? [])
+        appsArrived(apps ?? [])
         setDirectoryOrder(reply.directory_order ?? [])
         setLoaded(true)
       })

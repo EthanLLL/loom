@@ -257,7 +257,7 @@ export function VncPane({
         {(asking || error) && (
           <div className="absolute inset-0 flex items-center justify-center p-4 font-sans">
             {asking ? (
-              <Login
+              <VncLogin
                 storeKey={login}
                 onSubmit={(username, password) => {
                   setAsking(false)
@@ -293,7 +293,7 @@ function setView(r: RFB, fit: boolean, narrow: boolean) {
  * this device for next time; the password is left to the browser's password
  * manager, which the field names invite.
  */
-function Login({ storeKey, onSubmit }: { storeKey?: string; onSubmit: (username: string, password: string) => void }) {
+function VncLogin({ storeKey, onSubmit }: { storeKey?: string; onSubmit: (username: string, password: string) => void }) {
   const key = storeKey && `loom_vnc_user:${storeKey}`
   const [username, setUsername] = useState(() => (key && localStorage.getItem(key)) || "")
   const [password, setPassword] = useState("")

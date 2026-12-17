@@ -1,6 +1,6 @@
-import { Cancel01Icon, SecurityCheckIcon, Settings01Icon } from "@hugeicons/core-free-icons"
+import { Cancel01Icon, PuzzleIcon, SecurityCheckIcon, Settings01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
-import { useState, type ReactNode } from "react"
+import { useEffect, useReducer, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -15,16 +15,20 @@ import {
 } from "@/components/ui/sidebar"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import type { AppInfo } from "./api"
+import { loaded, offHere, safe, setOffHere } from "./extend/plugins"
+import { failures, onFailure } from "./extend/registry"
 import type { Push } from "./push"
 import { SecurityPanel } from "./Security"
 import { setThemePref, useThemePref, type ThemePref } from "./theme"
 import { useNarrow } from "./useNarrow"
 import { useViewportReadout } from "./readout"
 
-type Section = "general" | "sign-in"
+type Section = "general" | "plugins" | "sign-in"
 
 const SECTIONS: { id: Section; label: string; icon: IconSvgElement }[] = [
   { id: "general", label: "General", icon: Settings01Icon },
+  { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "sign-in", label: "Sign-in", icon: SecurityCheckIcon },
 ]
 
@@ -32,17 +36,21 @@ const SECTIONS: { id: Section; label: string; icon: IconSvgElement }[] = [
  * Settings, with its sections down the left as shadcn's settings dialog has
  * them; a phone has no width for that, so they go across the top instead.
  *
- * General is this device's own: theme and notifications. Sign-in is this Loom's: how it is signed in to. The user's
- * machines have a dialog of their own, Devices.
+ * General is this device's own: theme and notifications. Plugins are the
+ * apps' code in this page, each of which can be turned off on this device.
+ * Sign-in is this Loom's: how it is signed in to. The user's machines have a
+ * dialog of their own, Devices.
  */
 export function SettingsDialog({
   open,
   onOpenChange,
   push,
+  apps,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   push: Push
+  apps: AppInfo[]
 }) {
   const [section, setSection] = useState<Section>("general")
   const narrow = useNarrow()
@@ -101,6 +109,7 @@ export function SettingsDialog({
             </header>
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5 max-sm:px-3">
               {section === "general" && <General push={push} />}
+              {section === "plugins" && <Plugins apps={apps} />}
               {section === "sign-in" && <SecurityPanel />}
             </div>
           </main>
@@ -156,6 +165,81 @@ function General({ push }: { push: Push }) {
         <Switch checked={readout} onCheckedChange={setReadout} />
       </Row>
     </div>
+  )
+}
+
+/**
+ * Each app's plugin and what it did at this page load. Turning one off or on
+ * takes a reload, as does a plugin added or changed since: they run before
+ * the UI loads (`extend/plugins.ts`).
+ */
+function Plugins({ apps }: { apps: AppInfo[] }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => onFailure(rerender), [])
+  const off = offHere()
+  const withPlugin = apps.filter((a) => a.plugin || loaded.has(a.name))
+  // What this page runs, and what a reload would: a plugin added, changed,
+  // removed, or switched since.
+  const ran = (a: AppInfo) => {
+    const l = loaded.get(a.name)
+    return l && l.state !== "off" ? l.plugin : null
+  }
+  const wants = (a: AppInfo) => (a.plugin && !off.has(a.name) ? a.plugin : null)
+  const stale = withPlugin.some((a) => ran(a) !== wants(a))
+
+  return (
+    <>
+      {safe && (
+        <p className="text-sm text-muted-foreground">
+          Safe mode: this page loaded without plugins. Open Loom without <code>?safe=1</code> to run them.
+        </p>
+      )}
+      {withPlugin.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          No app has a plugin. An app's <code>web/loom-plugin.js</code> is one: code in this page, which can change any
+          part of Loom's look.
+        </p>
+      ) : (
+        <div className="flex flex-col divide-y rounded-xl border">
+          {withPlugin.map((a) => {
+            const crashed = failures.filter((f) => f.plugin === a.name)
+            const state = loaded.get(a.name)?.state
+            const hint =
+              a.plugin === null
+                ? "Its plugin is gone; reload to stop running it."
+                : crashed.length > 0
+                  ? `Failed in ${[...new Set(crashed.map((f) => f.component))].join(", ")}: ${String(crashed[0].error)}`
+                  : state === "on"
+                    ? "Running in this page."
+                    : off.has(a.name)
+                      ? "Off on this device."
+                      : safe
+                        ? "Not running: safe mode."
+                        : "Runs from the next reload."
+            return (
+              <Row key={a.name} title={a.title} hint={hint}>
+                <Switch
+                  checked={a.plugin !== null && !off.has(a.name)}
+                  disabled={a.plugin === null}
+                  onCheckedChange={(on: boolean) => {
+                    setOffHere(a.name, !on)
+                    rerender()
+                  }}
+                />
+              </Row>
+            )
+          })}
+        </div>
+      )}
+      {stale && !safe && (
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-muted-foreground">Changes take effect when the page reloads.</span>
+          <Button size="sm" variant="outline" onClick={() => location.reload()}>
+            Reload
+          </Button>
+        </div>
+      )}
+    </>
   )
 }
 

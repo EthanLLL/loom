@@ -760,6 +760,7 @@ function App() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         push={push}
+        apps={apps}
       />
       <DevicesDialog
         open={devicesOpen}

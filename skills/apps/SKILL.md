@@ -133,6 +133,17 @@ $B rpc 'IO.inspect(Loom.Apps.delete("todo"))'        # units go, the directory t
   - for iPhone, `<link rel="apple-touch-icon" href="icon-180.png">`, a
     180×180 PNG. iOS ignores the manifest's icons and draws a letter instead.
 
+## A plugin for Loom itself
+
+An app can also change **Loom's own page** in the browser: its look, any
+component, an overlay of its own. That is `web/loom-plugin.js`, an ES module
+with `activate(api)`, which Loom runs in its page before the UI loads.
+Everything about writing one (the API, component names, bundling, what to do
+when Loom changes) is in `$(dirname "$LOOM_ENV_FILE")/docs/plugins.md`; read
+it first. `put` the app after every change to the file, then tell the user to
+reload Loom. Agree with the user on what the plugin changes before writing
+it: it is in front of them on every page.
+
 ## The job
 
 - `schedule` is a systemd calendar expression, **in UTC** (Beijing = UTC+8):

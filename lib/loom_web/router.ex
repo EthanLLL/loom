@@ -141,6 +141,11 @@ defmodule LoomWeb.Router do
     get "/:name/:file", AppIconController, :show
   end
 
+  # Apps' plugins for the browser's Loom; see `LoomWeb.AppPluginController`.
+  scope "/app-plugins", LoomWeb do
+    get "/:name/:file", AppPluginController, :show
+  end
+
   # For Apple, about the iOS app; see `LoomWeb.WellKnownController`.
   scope "/.well-known", LoomWeb do
     get "/apple-app-site-association", WellKnownController, :apple_app_site_association
