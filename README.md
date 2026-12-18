@@ -28,6 +28,7 @@ server, not in a tab:
 - **Take over its browser.** The agent's Chromium is yours when it hits a login or a captcha.
 - **Your own machines, too.** Agents run commands and move files on your Mac, Linux box or WSL.
 - **Then make it an app.** Repeated work becomes a plain program on a schedule: no model needed to use it.
+- **Or make Loom your own.** An app can reach into Loom's page: a new sidebar, a skin, a panel that talks to its own server.
 
 Under the hood: Elixir / Phoenix, one GenServer per session and per PTY,
 streamed over Phoenix Channels, state on disk under `~/.loom`. The frontend is
@@ -43,61 +44,59 @@ Vite + React + xterm.js in `frontend/`. The `claude`, `codex`, `kiro-cli` and
   missed, and older history loads as you scroll. A message sent mid-turn joins
   the running turn.
 - A finished turn you haven't seen marks its session unread, on every device.
-- Attachments (images scaled to 2000 px in the browser, EXIF kept). The
-  composer keeps a draft per session.
-- `/compact`, `/reload` (new CC / Codex / Kiro / Antigravity config, no restart), `/cron`.
-- Groups, one level deep, in the sidebar; search over titles and over what
-  was said (ripgrep), a hit opening at its message. A deleted session goes to
-  a trash on disk.
-- Light on memory: an idle session lets its CLI go after 5 minutes, and if
-  memory runs out the kernel kills an agent or a shell before Loom.
+- Attachments, and search over titles and over what was said, a hit opening
+  at its message.
+- Light on memory: an idle session lets its CLI go after 5 minutes.
+
+**Desk.** Chats, canvases, terminals, the browser, apps and a Mac's screen
+are windows tiled side by side, in workspaces of their own; on a phone, one
+at a time.
 
 **Canvas.** Whatever an agent writes to the session's `output/` opens beside
 the chat: pages, charts, images, video, PDF, Markdown, tables. A file tree
 lists every upload and output of the session. Pages run sandboxed on an opaque
 origin. Slides are reveal.js decks served by Loom itself, with a PDF button.
 
-**Terminals.** Real PTYs beside the chat. They outlive the tab, can be shared
-by two devices, and pass OSC 52 clipboard writes to the browser. The
-terminal column's `+` opens a shell on the server or on an online device.
+**Terminals.** Real PTYs, on the server or on one of your devices. They
+outlive the tab and can be shared by two devices.
 
-**Apps.** Repeated work an agent distills into a plain program, so using it
-needs no model: a page or a whole site, optionally a server and a scheduled
-job. Loom only registers them: systemd runs them (socket-activated, idle exit,
-timers) and Caddy serves them on an origin of their own, so they stay up
-while Loom restarts. They open beside the chat from an Apps grid in the
-sidebar; any login is the app's own.
+**Apps.** How Loom is extended. You ask an agent, it writes a plain program,
+and using it needs no model. An app is made of any of four parts:
+
+| Part | What it is |
+| --- | --- |
+| A page | Its own page or site, opened from the Apps grid |
+| A server | Its API, run by systemd (socket-activated, idle exit) |
+| A job | A program on a timer |
+| Plugins | Code in Loom's own page: override any component (the sidebar, the chat header, the composer…), add styles, listen to Loom's events, call the app's server |
+
+A sidebar companion, a chat background you pick on the app's page, a skin
+that makes Loom look like something else: each is an app, with no change to
+Loom's code. Loom only registers apps; Caddy serves them on an origin of
+their own, so they stay up while Loom restarts, and any login is the app's
+own. See [docs/plugins.md](docs/plugins.md).
 
 **Scheduled prompts.** Cron jobs that submit a prompt to a session; agents
 make them, `/cron` lists them.
 
 **Your devices (loom-node).** A small Go daemon on a Mac, Linux box or WSL
 dials out to Loom, so agents can run commands and read and write files there,
-and you can open terminals on it. One-line install from the Devices dialog
-(foot of the sidebar); a token per device, kept as a hash. One device can
-serve several Looms.
+and you can open terminals on it. One-line install from the Devices dialog.
 
-**Connect.** A Mac's own screen, from the Devices dialog (macOS devices only).
-H.264 from [loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen) on
-the Mac's `127.0.0.1:5960`, or macOS Screen Sharing over VNC (5900) when that
-is not running. WebRTC goes direct when the two networks allow it (hole
-punching over STUN); otherwise through a TURN relay if one is configured
-(Amazon Kinesis Video Streams); otherwise Loom relays it. The Mac sizes the
-picture and its rate to the kind of line it got: the LAN, the internet, or
-Loom's relay.
+**Connect.** A Mac's own screen in a window, over WebRTC: H.264 from
+[loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen), or macOS
+Screen Sharing when that is not running. Direct when the networks allow it,
+otherwise through a TURN relay or Loom itself.
 
-**Browser.** An optional Chromium on a virtual display that agents drive over
-CDP. Started on first use, stopped after 10 idle minutes; logins persist. You
-take it over from the sidebar (noVNC) for logins and captchas.
+**Browser.** An optional Chromium that agents drive over CDP, with logins
+that persist. You take it over for logins and captchas.
 
-**Sign-in.** A passkey, or the password; once an authenticator is set up, the
-password needs its code or one of the recovery codes. One login per device,
-listed in Settings and revocable. Five wrong passwords or codes within 15
-minutes shut the password way in for the rest of that window.
+**Sign-in.** A passkey, or the password with an authenticator code. Each
+device's login is listed in Settings and revocable.
 
-**App shell.** Installable PWA; Web Push when a turn ends (no account, Loom
-signs them); light and dark themes; built for phones. `rel/deploy.sh` deploys
-Loom from inside Loom and restarts once every session is idle.
+**App shell.** Installable PWA with Web Push when a turn ends; built for
+phones. `rel/deploy.sh` deploys Loom from inside Loom and restarts once every
+session is idle.
 
 Agent instructions ship as skills in `skills/` (apps, browser, cron, profiles,
 sessions, slides) and `node/SKILL.md` (as `loom-nodes`, when Go is present),
@@ -109,6 +108,7 @@ and `~/.gemini/config/skills`.
 - [docs/architecture.md](docs/architecture.md): how Loom is built
 - [docs/backends.md](docs/backends.md): the Claude Code, Codex, Kiro and Antigravity (both ACP) protocols, as measured
 - [docs/deploy.md](docs/deploy.md): running it on a server: toolchain, `.env`, build, systemd, apps, browser, devices, updates
+- [docs/plugins.md](docs/plugins.md): plugins, the part of an app that runs in Loom's own page
 
 ## Requirements
 
