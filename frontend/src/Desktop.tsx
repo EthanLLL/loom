@@ -53,8 +53,11 @@ async function line(id: string, port: number): Promise<VncLine> {
  * link-local or unique-local address, or an IPv6 one in this side's /64.
  * Chrome hides this side's host addresses behind mDNS names, so the /64 is
  * taken from any of its candidates that shows one (a STUN server's view of an
- * IPv6 address is the address itself); with none, a round trip of a few
- * milliseconds says the same. Over Wi-Fi that round trip is often more.
+ * IPv6 address is the address itself). Often none does, the pair then being
+ * a peer-reflexive one; so two sides a STUN server saw at the same public
+ * IPv4 address are behind one router, and on one network, too. (A carrier's
+ * NAT shared by two homes would pass as well: it costs only a higher rate.)
+ * With neither, a round trip of a few milliseconds says the same.
  */
 async function classify(pc: RTCPeerConnection): Promise<{ note: string; kind: "lan" | "wan" }> {
   const stats = await pc.getStats()
@@ -69,10 +72,18 @@ async function classify(pc: RTCPeerConnection): Promise<{ note: string; kind: "l
   if (local.candidateType === "relay" || remote.candidateType === "relay") return { note: "relayed", kind: "wan" }
   const far: string = remote.address ?? ""
   const near: string[] = []
-  stats.forEach((s) => s.type === "local-candidate" && s.address?.includes(":") && near.push(s.address))
+  const seen = { local: new Set<string>(), remote: new Set<string>() }
+  stats.forEach((s) => {
+    if (s.type !== "local-candidate" && s.type !== "remote-candidate") return
+    if (s.type === "local-candidate" && s.address?.includes(":")) near.push(s.address)
+    if (s.candidateType === "srflx" && s.address && !s.address.includes(":"))
+      seen[s.type === "local-candidate" ? "local" : "remote"].add(s.address)
+  })
+  const oneRouter = [...seen.local].some((a) => seen.remote.has(a))
   const lan =
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cd]|fe80:)/i.test(far) ||
     (far.includes(":") && near.some((n) => prefix64(n) === prefix64(far))) ||
+    oneRouter ||
     (far.includes(":") && near.length === 0 && (pair!.currentRoundTripTime ?? 1) < 0.01)
   return lan ? { note: "direct · LAN", kind: "lan" } : { note: "direct", kind: "wan" }
 }
