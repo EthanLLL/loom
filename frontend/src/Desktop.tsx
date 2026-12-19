@@ -51,8 +51,10 @@ async function line(id: string, port: number): Promise<VncLine> {
  * The kind of line WebRTC chose, from its candidate pair: relayed, across
  * the internet, or on the Mac's own network — the far side at a private,
  * link-local or unique-local address, or an IPv6 one in this side's /64.
- * Chrome hides this side's host addresses behind mDNS names, so with none to
- * compare a round trip of a few milliseconds says the same.
+ * Chrome hides this side's host addresses behind mDNS names, so the /64 is
+ * taken from any of its candidates that shows one (a STUN server's view of an
+ * IPv6 address is the address itself); with none, a round trip of a few
+ * milliseconds says the same. Over Wi-Fi that round trip is often more.
  */
 async function classify(pc: RTCPeerConnection): Promise<{ note: string; kind: "lan" | "wan" }> {
   const stats = await pc.getStats()
@@ -66,11 +68,12 @@ async function classify(pc: RTCPeerConnection): Promise<{ note: string; kind: "l
   if (!local || !remote) return { note: "direct", kind: "wan" }
   if (local.candidateType === "relay" || remote.candidateType === "relay") return { note: "relayed", kind: "wan" }
   const far: string = remote.address ?? ""
-  const near: string = local.address ?? ""
+  const near: string[] = []
+  stats.forEach((s) => s.type === "local-candidate" && s.address?.includes(":") && near.push(s.address))
   const lan =
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cd]|fe80:)/i.test(far) ||
-    (far.includes(":") && near.includes(":") && prefix64(far) === prefix64(near)) ||
-    (far.includes(":") && !near.includes(":") && (pair!.currentRoundTripTime ?? 1) < 0.01)
+    (far.includes(":") && near.some((n) => prefix64(n) === prefix64(far))) ||
+    (far.includes(":") && near.length === 0 && (pair!.currentRoundTripTime ?? 1) < 0.01)
   return lan ? { note: "direct · LAN", kind: "lan" } : { note: "direct", kind: "wan" }
 }
 

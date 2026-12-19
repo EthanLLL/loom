@@ -106,6 +106,12 @@ func (s *session) answer(r request) (string, error) {
 		}
 	})
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) { s.bridge(r.ID, r.Port, dc) })
+	// The line ICE settled on, and again whenever it moves: which one was
+	// taken (and so why a connect on one LAN came up relayed) is otherwise
+	// known only to the browser's webrtc-internals.
+	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(p *webrtc.ICECandidatePair) {
+		s.audit("rtc %s line %s", r.ID, pairString(p))
+	})
 
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: r.SDP}); err != nil {
 		drop()
@@ -148,7 +154,8 @@ func (s *session) answer(r request) (string, error) {
 		drop()
 		return "", s.ctx.Err()
 	}
-	s.audit("rtc %s offered after %s", r.ID, time.Since(start).Round(time.Millisecond))
+	s.audit("rtc %s offered after %s; browser has %s, here %s", r.ID, time.Since(start).Round(time.Millisecond),
+		candidateKinds(r.SDP), candidateKinds(pc.LocalDescription().SDP))
 
 	go func() {
 		select {
@@ -159,6 +166,46 @@ func (s *session) answer(r request) (string, error) {
 		}
 	}()
 	return pc.LocalDescription().SDP, nil
+}
+
+// pairString is a candidate pair as here → browser, each side its kind and
+// address: "host 192.168.1.34:54321/udp → srflx 1.2.3.4:6000/udp".
+func pairString(p *webrtc.ICECandidatePair) string {
+	if p == nil || p.Local == nil || p.Remote == nil {
+		return "none"
+	}
+	side := func(c *webrtc.ICECandidate) string {
+		return fmt.Sprintf("%s %s/%s", c.Typ, net.JoinHostPort(c.Address, strconv.Itoa(int(c.Port))), c.Protocol)
+	}
+	return side(p.Local) + " → " + side(p.Remote)
+}
+
+// candidateKinds counts an SDP's candidates by kind: "host 2, srflx 1,
+// relay 1". Chrome's host candidates are mDNS names, counted all the same.
+func candidateKinds(sdp string) string {
+	counts := map[string]int{}
+	for _, line := range strings.Split(sdp, "\n") {
+		if !strings.HasPrefix(line, "a=candidate:") {
+			continue
+		}
+		f := strings.Fields(line)
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "typ" {
+				counts[f[i+1]]++
+				break
+			}
+		}
+	}
+	var out []string
+	for _, k := range []string{"host", "srflx", "prflx", "relay"} {
+		if counts[k] > 0 {
+			out = append(out, fmt.Sprintf("%s %d", k, counts[k]))
+		}
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, ", ")
 }
 
 // bridge joins a data channel to the port the offer named.
