@@ -436,6 +436,11 @@ public STUN servers; otherwise through a TURN relay, if one is configured; and
 otherwise Loom relays it over `/devices/<id>/port/<port>`, which goes over TCP
 through wherever Loom runs and is the slowest of the three.
 
+On a WSL device (which loom-node reports as `wsl`), Connect shows the Windows
+PC's screen, from loom-win-screen on the same `127.0.0.1:5960`; WSL's mirrored
+networking (`networkingMode=mirrored` in `.wslconfig`) shares Windows'
+loopback. There is no VNC to fall back to.
+
 The relay is Amazon Kinesis Video Streams' TURN (pay per use, no server of
 your own), through a signaling channel made once:
 

@@ -150,6 +150,17 @@ func runDaemon(args []string) int {
 	return 0
 }
 
+// osName is Go's, but "wsl" for Linux in WSL: the device is then a Windows
+// PC, whose screen loom-win-screen serves on the loopback WSL shares.
+func osName() string {
+	if runtime.GOOS == "linux" {
+		if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil && strings.Contains(strings.ToLower(string(b)), "microsoft") {
+			return "wsl"
+		}
+	}
+	return runtime.GOOS
+}
+
 // serveLoom stays connected to one loom until the daemon stops or the config
 // no longer names it.
 func serveLoom(ctx context.Context, url string) {
@@ -171,7 +182,7 @@ func serveLoom(ctx context.Context, url string) {
 		}
 
 		info := map[string]string{
-			"os": runtime.GOOS, "arch": runtime.GOARCH,
+			"os": osName(), "arch": runtime.GOARCH,
 			"hostname": hostname, "version": version,
 		}
 		c, err := dial(ctx, l.URL, l.Token, info)

@@ -252,8 +252,8 @@ function DeviceRow({
           {[system, device.hostname, seen(device)].filter(Boolean).join(" · ")}
         </span>
       </div>
-      {/* Macs only: their screen is loom-mac-screen's, or Screen Sharing's. */}
-      {device.os === "darwin" && (
+      {/* A Mac's screen is loom-mac-screen's or Screen Sharing's; a WSL box's, its PC's, loom-win-screen's. */}
+      {(device.os === "darwin" || device.os === "wsl") && (
         <Button variant="outline" size="sm" disabled={!device.online} onClick={onConnect} title="Its screen">
           Connect
         </Button>

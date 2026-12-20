@@ -411,8 +411,8 @@ agent ──zsh──> loom-node exec mac -- '…'      CLI, on this host
   `pty_out`, `pty_exit`) are the user's, not the CLI's: the device runs its
   login shell on a PTY, and the terminal session on this side keeps the
   screen, §8. Like a command, the shell is hung up when the connection drops.
-- **Screens** (Connect, offered for macOS devices only) are a port on the
-  device's loopback: [loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen)'s
+- **Screens** (Connect, offered for macOS and WSL devices) are a port on the
+  device's loopback (on WSL, the PC's, loom-win-screen speaking the same protocol): [loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen)'s
   H.264 on 5960 if it answers, decoded in the browser with WebCodecs, or else
   VNC on 5900, macOS's Screen Sharing, drawn by noVNC. Direct when the
   networks allow: the browser's WebRTC offer goes to the device as

@@ -21,7 +21,7 @@ const missing = (message: string) => message.includes("nothing is listening")
  * The line is whatever `open` gives, direct, relayed or through loom; the
  * pane only speaks the protocol, and tells the Mac what kind of line it is,
  * which decides the picture's size and rate there. `onMissing` is told when nothing answers on the
- * device's port, for Desktop to fall back to VNC.
+ * device's port, for Desktop to fall back to VNC; without it, the pane says so.
  *
  * Keys go as positions (KeyboardEvent.code), so the Mac's own input source
  * makes the text; the clipboard is the Mac's.
@@ -37,7 +37,7 @@ export function ScreenPane({
 }: {
   title: ReactNode
   open: () => Promise<VncLine>
-  onMissing: () => void
+  onMissing?: () => void
   narrow: boolean
   maximized: boolean
   onToggleMaximized: () => void
@@ -74,8 +74,9 @@ export function ScreenPane({
 
     const fail = (message: string) => {
       if (gone) return
-      if (missing(message)) latest.current.onMissing()
-      else setError(message)
+      const { onMissing } = latest.current
+      if (missing(message) && onMissing) onMissing()
+      else setError(missing(message) ? "Nothing serves this screen: is loom-win-screen installed on the PC?" : message)
       setState("closed")
     }
 

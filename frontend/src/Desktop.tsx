@@ -35,7 +35,9 @@ export function Desktop({
 }) {
   const [vnc, setVnc] = useState(false)
   if (vnc) return <VncPane title={device.name} open={() => line(device.id, VNC_PORT)} login={device.id} {...pane} />
-  return <ScreenPane title={device.name} open={() => line(device.id, SCREEN_PORT)} onMissing={() => setVnc(true)} {...pane} />
+  // A PC has no VNC to fall back to.
+  const onMissing = device.os === "wsl" ? undefined : () => setVnc(true)
+  return <ScreenPane title={device.name} open={() => line(device.id, SCREEN_PORT)} onMissing={onMissing} {...pane} />
 }
 
 async function line(id: string, port: number): Promise<VncLine> {
