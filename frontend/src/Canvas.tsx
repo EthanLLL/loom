@@ -1,14 +1,15 @@
-import { ArrowLeft01Icon, Cancel01Icon, Download04Icon, FolderTreeIcon, Maximize01Icon, Minimize01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { ArrowLeft01Icon, Cancel01Icon, Download04Icon, Maximize01Icon, Minimize01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   canvasBase,
   downloadAgentOutput,
   downloadAgentZip,
   downloadAttachment,
+  type AgentInfo,
   type CanvasBases,
 } from "./api"
 import { viewerFor, type CanvasItem, type Viewer } from "./canvasItems"
-import { FileBrowser } from "./FileBrowser"
+import { Gallery, type GalleryRoute } from "./Gallery"
 import { Markdown } from "./markdown"
 import { useNativeAction, usePost } from "./native"
 import { PaneButton, PaneHead, PaneNote, PaneTitle } from "./Pane"
@@ -30,13 +31,11 @@ import { PaneButton, PaneHead, PaneNote, PaneTitle } from "./Pane"
  * same sandbox as a CSP header in case the URL is ever opened on its own. A
  * PDF is the exception, on both sides: Chrome refuses to show one sandboxed.
  *
- * The session's file tree sits on the left, beside what it opened, the way
- * NERDTree sits beside a buffer. The button at the head's left end folds it
- * away; whether it is shown is remembered across sessions and reloads. On a
- * phone there is no room for both, so the tree covers the view while it is
- * open and folds itself once something is picked. A folder card in the chat
- * opens the tree on that folder (`reveal`). The iOS app lists the files
- * natively instead (`tree` false; ios/Pane.tsx).
+ * With nothing to show, or when its head's grid button is pressed, it shows
+ * the files instead, as Photos does (Gallery.tsx): every session's album, so
+ * a file of any session opens here without opening its conversation. It
+ * starts at this session's album; a folder card in the chat opens it on that
+ * folder (`reveal`). The iOS app has its own (`tree` false; ios/Pane.tsx).
  */
 export function Canvas({
   sessionId,
@@ -47,8 +46,7 @@ export function Canvas({
   onBack,
   maximized,
   onToggleMaximized,
-  treeOpen,
-  onTreeOpen,
+  sessions = [],
   reveal = null,
   onMoved,
   tree = true,
@@ -57,59 +55,86 @@ export function Canvas({
 }: {
   sessionId: string | null
   item: CanvasItem | null
-  // Moves when the session's files may have changed; see `FileBrowser`.
+  // Moves when the session's files may have changed; see `Gallery`.
   filesRev: number
   onOpen: (item: CanvasItem) => void
   narrow: boolean
   onBack: () => void
   maximized: boolean
   onToggleMaximized: () => void
-  // Desktop only, and kept by the app.
-  treeOpen: boolean
-  onTreeOpen: (open: boolean) => void
-  // An output folder to unfold and point at in the tree, and when it was asked.
+  // Every session, for the albums.
+  sessions?: AgentInfo[]
+  // An output folder to open the files on, and when it was asked.
   reveal?: { path: string; at: number } | null
-  // A file renamed or deleted from the tree; see `FileBrowser`.
-  onMoved: (source: "output" | "files", from: string, to: string | null) => void
+  // A file renamed or deleted in the files, of whichever session.
+  onMoved?: (session: string, source: "output" | "files", from: string, to: string | null) => void
   // Whose canvas it is, with several on the desk; and closing it, there.
   owner?: string
   onClose?: () => void
   tree?: boolean
 }) {
-  const [base, setBase] = useState<CanvasBases | null>(null)
+  // With whose session it is: another's file waits for its own.
+  const [signed, setBase] = useState<(CanvasBases & { session: string }) | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reloads, setReloads] = useState(0)
   const [downloading, setDownloading] = useState(false)
-  // On a phone the tree covers the view, so it starts folded when there is
-  // something to see, and folds again when something is picked.
-  const [phoneTree, setPhoneTree] = useState(false)
-  const showTree = tree && (narrow ? phoneTree || !item : treeOpen)
-  const toggleTree = () => (narrow ? setPhoneTree(!showTree) : onTreeOpen(!treeOpen))
+  // Whose file is shown: this session's, or one opened from another's album.
+  const owning = item?.session ?? sessionId
+  // The files, over what is shown, when asked for; with nothing shown, at
+  // this session's album.
+  const [browsing, setBrowsing] = useState<GalleryRoute | null>(null)
+  const route: GalleryRoute | null = !tree
+    ? null
+    : (browsing ?? (item ? null : sessionId ? { level: "album", session: sessionId } : { level: "albums" }))
+  // Where the files were left, to go back to from what was opened there.
+  const [left, setLeft] = useState<GalleryRoute | null>(null)
 
-  // On a phone the tree has to come up over the view to be seen.
+  // Something opened: shown. From outside (a card in the chat, a turn's
+  // page), its way back is its session's album, not where the files were.
+  const picking = useRef(false)
   useEffect(() => {
-    if (reveal) setPhoneTree(true)
-  }, [reveal])
+    setBrowsing(null)
+    if (!picking.current) setLeft(null)
+    picking.current = false
+  }, [item?.path, item?.session, item?.rev])
+  useEffect(() => {
+    if (reveal && sessionId) {
+      setBrowsing({ level: "folder", session: sessionId, name: reveal.path.split("/")[0] })
+    }
+  }, [reveal, sessionId])
 
-  const itemKey = item ? `${item.source ?? "output"}:${item.path}` : null
   const pick = (picked: CanvasItem) => {
-    onOpen(picked)
-    setPhoneTree(false)
+    setLeft(route)
+    picking.current = true
+    // This session's own, as a card in its chat would name it.
+    onOpen(picked.session === sessionId ? { ...picked, session: undefined } : picked)
+    setBrowsing(null)
   }
+  // What the way back from the item shown goes to.
+  const back: GalleryRoute = left ?? (owning ? { level: "album", session: owning } : { level: "albums" })
+  const up = (r: GalleryRoute): GalleryRoute =>
+    r.level === "folder" ? { level: "album", session: r.session } : { level: "albums" }
+  const titleOf = (r: GalleryRoute) =>
+    r.level === "albums"
+      ? "Canvas"
+      : r.level === "folder"
+        ? r.name
+        : (sessions.find((s) => s.id === r.session)?.title ?? r.session)
 
   useEffect(() => {
-    if (!sessionId) return
+    if (!owning) return
     let live = true
     setBase(null)
-    canvasBase(sessionId).then(
-      (b) => live && setBase(b),
+    canvasBase(owning).then(
+      (b) => live && setBase({ ...b, session: owning }),
       (e: Error) => live && setError(e.message),
     )
     return () => {
       live = false
     }
-  }, [sessionId])
+  }, [owning])
 
+  const base = signed?.session === owning ? signed : null
   const src =
     base && item
       ? (item.source === "files" ? base.files : base.output) +
@@ -117,14 +142,14 @@ export function Canvas({
       : null
 
   const download = () => {
-    if (!sessionId || !item || downloading) return
+    if (!owning || !item || downloading) return
     setDownloading(true)
     const { kind, path } = item.download
     ;(kind === "dir"
-      ? downloadAgentZip(sessionId, path)
+      ? downloadAgentZip(owning, path)
       : kind === "attachment"
-        ? downloadAttachment(sessionId, path)
-        : downloadAgentOutput(sessionId, path))
+        ? downloadAttachment(owning, path)
+        : downloadAgentOutput(owning, path))
       .catch((e: Error) => setError(e.message))
       .finally(() => setDownloading(false))
   }
@@ -142,23 +167,31 @@ export function Canvas({
         main
         title={
           <>
-            {narrow && <PaneButton icon={ArrowLeft01Icon} onClick={onBack} title="Back to the chat" />}
-            {sessionId && tree && (
+            {/* One way back, as a stack: from what is shown to the grid it
+                was opened from (a card in the chat: its session's album),
+                from a folder to its album, from an album to all of them; on
+                a phone, from there (or with no files) to the chat. */}
+            {narrow && (!tree || route?.level === "albums") && (
+              <PaneButton icon={ArrowLeft01Icon} onClick={onBack} title="Back to the chat" />
+            )}
+            {route && route.level !== "albums" && (
+              <PaneButton icon={ArrowLeft01Icon} onClick={() => setBrowsing(up(route))} title={`Back to ${titleOf(up(route))}`} />
+            )}
+            {!route && item && tree && (
               <PaneButton
-                icon={FolderTreeIcon}
-                pressed={showTree}
-                onClick={toggleTree}
-                title={showTree ? "Hide the files" : "All files in this session"}
+                icon={ArrowLeft01Icon}
+                onClick={() => setBrowsing(back)}
+                title={`Back to ${titleOf(back)}`}
               />
             )}
-            <PaneTitle hint={item?.path}>
-              {item ? item.title : "Canvas"}
+            <PaneTitle hint={route ? undefined : item?.path}>
+              {route ? titleOf(route) : item ? item.title : "Canvas"}
               {owner && <span className="font-normal text-muted-foreground"> · {owner}</span>}
             </PaneTitle>
           </>
         }
       >
-        {item && (
+        {item && !route && (
           <>
             {!narrow && (
               <PaneButton
@@ -184,22 +217,15 @@ export function Canvas({
         {!narrow && onClose && <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close the canvas" />}
       </PaneHead>
       <div className="relative flex min-h-0 flex-1">
-        {/* Kept mounted while folded, so what was unfolded stays unfolded. A
-            phone has no room for both: there the tree covers the view. */}
-        {sessionId && tree && (
-          <div
-            className={
-              "min-w-0 " + (narrow ? "absolute inset-0 z-2 bg-background" : "relative w-64 shrink-0 border-r")
-            }
-            style={{ display: showTree ? undefined : "none" }}
-          >
-            <FileBrowser
-              sessionId={sessionId}
+        {route && (
+          <div className="absolute inset-0 z-2 bg-background">
+            <Gallery
+              route={route}
+              onRoute={setBrowsing}
+              sessions={sessions}
               rev={filesRev}
-              current={itemKey}
-              reveal={reveal}
               onOpen={pick}
-              onMoved={onMoved}
+              onMoved={(session, source, from, to) => onMoved?.(session, source, from, to)}
             />
           </div>
         )}
@@ -212,7 +238,7 @@ export function Canvas({
           ) : (
             !error && (
               <PaneNote>
-                {item ? "Loading…" : sessionId ? "Pick a file to show it here." : "No session selected."}
+                {item ? "Loading…" : "Pick a file to show it here."}
               </PaneNote>
             )
           )}

@@ -44,7 +44,6 @@ export function NativePane() {
   const [pane, setPane] = useState<"canvas" | "browser" | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [canvases, setCanvases] = useState(loadCanvases)
-  const [treeOpen, setTreeOpen] = useState(false)
   const [filesRev, setFilesRev] = useState(0)
   const narrow = useNarrow()
   // The sessions the app has unfolded, as listed or as why they could not be.
@@ -191,9 +190,6 @@ export function NativePane() {
           onBack={() => {}}
           maximized={false}
           onToggleMaximized={() => {}}
-          treeOpen={treeOpen}
-          onTreeOpen={setTreeOpen}
-          onMoved={(source, from, to) => sessionId && follow(sessionId, source, from, to)}
           tree={false}
         />
       )}

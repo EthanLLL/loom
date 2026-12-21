@@ -74,7 +74,6 @@ import { dropSocket } from "./socket"
 
 const SIDEBAR_KEY = "loom_sidebar_open"
 const CANVAS_KEY = "loom_canvas"
-const TREE_KEY = "loom_canvas_tree"
 
 function loadCanvases(): Record<string, CanvasItem> {
   try {
@@ -270,21 +269,14 @@ function App() {
     else if (shown.some((l) => l.id === key)) setDesk((d) => focus(d, key))
     else setDesk((d) => place(d, { kind: "canvas", session: sessionId }, null, endOfDesk()))
   }
-  // The canvas's file tree, beside what it shows. Remembered like the sidebar.
-  const [treeOpen, setTreeOpen] = useState(() => localStorage.getItem(TREE_KEY) !== "0")
-  useEffect(() => {
-    localStorage.setItem(TREE_KEY, treeOpen ? "1" : "0")
-  }, [treeOpen])
-  // Bumped when a session's files may have changed, so the canvases' file
-  // browsers list them again.
+  // Bumped when a session's files may have changed, so the canvases' files
+  // list them again.
   const [filesRev, setFilesRev] = useState(0)
-  // A folder card clicked: the canvas opens on its file tree, the folder
-  // unfolded and pointed at. `at` makes a second click on the same folder
-  // point again.
+  // A folder card clicked: the canvas opens on that folder's grid. `at`
+  // makes a second click on the same folder open it again.
   const [reveal, setReveal] = useState<{ sessionId: string; path: string; at: number } | null>(null)
   const revealFolder = (sessionId: string, path: string) => {
     setReveal({ sessionId, path, at: Date.now() })
-    setTreeOpen(true)
     setDesk((d) => showCanvas(d, sessionId))
   }
   // PTY session ids, the shells the server is running, oldest first.
@@ -603,10 +595,9 @@ function App() {
             onBack={() => backToChat(win.session)}
             maximized={full}
             onToggleMaximized={() => toggleFull(key)}
-            treeOpen={treeOpen}
-            onTreeOpen={setTreeOpen}
+            sessions={sessions}
             reveal={reveal?.sessionId === win.session ? reveal : null}
-            onMoved={(source, from, to) => followCanvas(win.session, source, from, to)}
+            onMoved={followCanvas}
             owner={titleOf(win.session)}
             onClose={() => closeWin(key)}
           />

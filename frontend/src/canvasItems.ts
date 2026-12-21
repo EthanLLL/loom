@@ -11,6 +11,8 @@ export type CanvasItem = {
   title: string
   source?: "output" | "files"
   download: { kind: "file" | "dir" | "attachment"; path: string }
+  // Another session's file, opened from its album in this canvas (Gallery.tsx).
+  session?: string
   // Changed to make the canvas read the file again: each time it is opened,
   // and when a turn rewrites what is on show. A file rewritten in place keeps
   // its path, so the path alone would go on showing the old version.

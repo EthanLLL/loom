@@ -358,6 +358,15 @@ export type AgentInfo = {
   unread?: boolean
   // Orders summaries from the lobby channel: the higher one is newer.
   seq: number
+  // Its files as an album (`Loom.Agent.Media`): how many, the newest picture
+  // or video, and a revision any change moves. Older servers do not send it.
+  media?: AgentMedia
+}
+
+export type AgentMedia = {
+  count: number
+  cover: { section: "output" | "files"; path: string; mtime: number } | null
+  rev: number
 }
 
 export async function listAgents(): Promise<AgentInfo[]> {
