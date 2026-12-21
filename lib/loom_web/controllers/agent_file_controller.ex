@@ -54,6 +54,7 @@ defmodule LoomWeb.AgentFileController do
   # DELETE /api/agents/:id/files/:name
   def delete(conn, %{"id" => id, "name" => name}) do
     with true <- Agent.exists?(id), :ok <- Files.delete(id, name) do
+      Agent.Session.files_changed(id)
       send_resp(conn, :no_content, "")
     else
       _ -> conn |> put_status(:not_found) |> json(%{error: "no such attachment"})
@@ -63,6 +64,7 @@ defmodule LoomWeb.AgentFileController do
   # PATCH /api/agents/:id/files/:name {new_name} — not `name`, which the route has.
   def update(conn, %{"id" => id, "name" => name, "new_name" => new_name}) do
     with true <- Agent.exists?(id), {:ok, stored} <- Files.rename(id, name, new_name) do
+      Agent.Session.files_changed(id)
       json(conn, %{path: stored})
     else
       {:error, reason} -> LoomWeb.AgentOutputController.rename_failed(conn, reason)
@@ -75,6 +77,7 @@ defmodule LoomWeb.AgentFileController do
 
     case Enum.find(results, &match?({:error, _}, &1)) do
       nil ->
+        Agent.Session.files_changed(id)
         json(conn, %{files: Enum.map(results, fn {:ok, file} -> file end)})
 
       {:error, reason} ->

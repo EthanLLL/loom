@@ -83,6 +83,7 @@ defmodule LoomWeb.AgentOutputController do
   # DELETE /api/agents/:id/output/*path — a file, or a directory and all in it.
   def delete(conn, %{"id" => id, "path" => parts}) do
     with true <- Agent.exists?(id), :ok <- Output.delete(id, Path.join(parts)) do
+      Agent.Session.files_changed(id)
       send_resp(conn, :no_content, "")
     else
       _ -> conn |> put_status(:not_found) |> json(%{error: "no such output"})
@@ -93,6 +94,7 @@ defmodule LoomWeb.AgentOutputController do
   def update(conn, %{"id" => id, "path" => parts, "new_name" => name}) do
     with true <- Agent.exists?(id),
          {:ok, path} <- Output.rename(id, Path.join(parts), name) do
+      Agent.Session.files_changed(id)
       json(conn, %{path: path})
     else
       {:error, reason} -> rename_failed(conn, reason)

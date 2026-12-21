@@ -86,6 +86,7 @@ defmodule Loom.Agent.Session do
   alias Loom.Agent.Backend
   alias Loom.Agent.Files
   alias Loom.Agent.Instructions
+  alias Loom.Agent.Media
   alias Loom.Agent.Output
   alias Loom.Agent.Store
 
@@ -166,6 +167,12 @@ defmodule Loom.Agent.Session do
   submits: a turn asked for on a phone call is still waiting to be read.
   """
   def seen(id, seq), do: GenServer.cast(via(id), {:seen, seq})
+
+  @doc """
+  The session's files changed outside a turn (an upload, a rename, a delete):
+  its summary's `media` is made again. See `Loom.Agent.Media`.
+  """
+  def files_changed(id), do: GenServer.cast(via(id), :files_changed)
 
   @doc """
   Attach for replay. Returns the session's metadata plus every event after
@@ -254,6 +261,8 @@ defmodule Loom.Agent.Session do
           logs: logs,
           outputs: outputs(id)
       }
+
+      state = %{state | media: Media.summary(id, state.outputs)}
 
       case Backend.impl(backend).start(id, backend_meta(id, backend, opts)) do
         {:ok, handle} ->
@@ -351,6 +360,8 @@ defmodule Loom.Agent.Session do
           logs: logs,
           outputs: outputs(id)
       }
+
+      state = %{state | media: Media.summary(id, state.outputs)}
 
       if meta[:status] in ["running", "starting"] do
         # It was mid-turn when the node stopped. The turn went with it and
@@ -454,7 +465,9 @@ defmodule Loom.Agent.Session do
       # `/reload` arrived mid-turn: let the backend go as soon as the turn ends.
       reload_after_turn: false,
       # The output directory as of the last turn's end. See `Loom.Agent.Output`.
-      outputs: %{}
+      outputs: %{},
+      # The files as one album, in the summary. See `Loom.Agent.Media`.
+      media: nil
     }
   end
 
@@ -580,6 +593,21 @@ defmodule Loom.Agent.Session do
   end
 
   def handle_cast({:seen, _seq}, state), do: {:noreply, state}
+
+  # Files added, renamed or deleted from outside a turn: the album again, and
+  # the summary if it moved. The turn's own snapshot (`outputs`) stays as it
+  # was, so what a turn under way makes is still announced at its end.
+  def handle_cast(:files_changed, state) do
+    media = Media.summary(state.id)
+
+    if media == state.media do
+      {:noreply, state}
+    else
+      state = %{state | media: media}
+      announce(state)
+      {:noreply, state}
+    end
+  end
 
   # ── Backend output ──────────────────────────────────────────────────────
 
@@ -834,6 +862,7 @@ defmodule Loom.Agent.Session do
   # closing event, so the card sits with the reply that made the files.
   defp collect_outputs(state) do
     now = Output.snapshot(state.id)
+    state = %{state | media: Media.summary(state.id, now)}
 
     case Output.changes(state.outputs, now) do
       %{files: []} -> %{state | outputs: now}
@@ -1050,7 +1079,8 @@ defmodule Loom.Agent.Session do
       unread: unread?(state),
       # Orders summaries: the lobby can deliver one that is older than the
       # list a client just joined with, and `seq` says which is newer.
-      seq: state.seq
+      seq: state.seq,
+      media: state.media
     }
   end
 end
