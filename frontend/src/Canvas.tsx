@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, Cancel01Icon, Download04Icon, Maximize01Icon, Minimize01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, Cancel01Icon, Download04Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   canvasBase,
@@ -12,7 +12,7 @@ import { viewerFor, type CanvasItem, type Viewer } from "./canvasItems"
 import { Gallery, type GalleryRoute } from "./Gallery"
 import { Markdown } from "./markdown"
 import { useNativeAction, usePost } from "./native"
-import { PaneButton, PaneHead, PaneNote, PaneTitle } from "./Pane"
+import { PaneButton, PaneHead, PaneNote, PaneTitle, WindowButtons } from "./Pane"
 
 /**
  * The canvas: one session's output, shown beside the chat. Pages and PDFs go
@@ -191,15 +191,9 @@ export function Canvas({
           </>
         }
       >
+        <WindowButtons narrow={narrow} maximized={maximized} onToggleMaximized={onToggleMaximized} />
         {item && !route && (
           <>
-            {!narrow && (
-              <PaneButton
-                icon={maximized ? Minimize01Icon : Maximize01Icon}
-                onClick={onToggleMaximized}
-                title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
-              />
-            )}
             <PaneButton icon={ReloadIcon} onClick={() => setReloads((n) => n + 1)} title="Reload" />
             <PaneButton
               icon={Download04Icon}

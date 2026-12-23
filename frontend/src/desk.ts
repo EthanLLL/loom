@@ -63,6 +63,26 @@ export function keyOf(win: Win): string {
   }
 }
 
+/** The window a key names; null for one this version doesn't know. */
+export function winOf(key: string): Win | null {
+  const [kind, ...rest] = key.split(":")
+  const id = rest.join(":")
+  switch (kind) {
+    case "chat":
+    case "canvas":
+      return id ? { kind, session: id } : null
+    case "terminal":
+      return id ? { kind, pty: id } : null
+    case "desktop":
+      return id ? { kind, device: id } : null
+    case "browser":
+    case "apps":
+      return id ? null : { kind }
+    default:
+      return null
+  }
+}
+
 const newId = () => Math.random().toString(36).slice(2, 10)
 
 export function leaves(n: Node | null): Leaf[] {
@@ -336,8 +356,20 @@ function load(): Desk {
   return { spaces: [{ id, name: "1", root: null, recent: [], full: null }], current: id }
 }
 
-export function useDesk() {
-  const [desk, setDesk] = useState(load)
-  useEffect(() => localStorage.setItem(KEY, JSON.stringify(desk)), [desk])
+/**
+ * This browser's desk; or, given `only` (a window popped out into one of its
+ * own), a desk of that window alone, kept nowhere: the layout saved is the
+ * main window's.
+ */
+export function useDesk(only: Win | null = null) {
+  const [desk, setDesk] = useState(() => {
+    if (!only) return load()
+    const id = newId()
+    const key = keyOf(only)
+    return { spaces: [{ id, name: "1", root: { id: key, win: only }, recent: [key], full: null }], current: id }
+  })
+  useEffect(() => {
+    if (!only) localStorage.setItem(KEY, JSON.stringify(desk))
+  }, [desk])
   return [desk, setDesk] as const
 }

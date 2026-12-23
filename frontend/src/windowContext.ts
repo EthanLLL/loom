@@ -16,6 +16,11 @@ export type WindowPlace = {
   // for, nothing to close it beside.
   alone: boolean
   drag: ReturnType<typeof dragSource> | null
+  // Into a browser window of its own; null where it can't be (a phone, the
+  // chat, a window already on its own).
+  popOut: (() => void) | null
+  // The window popped out, alone in a browser window: nothing to fill.
+  popped: boolean
 }
 
 export const WindowContext = createContext<WindowPlace | null>(null)

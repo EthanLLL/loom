@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import RFB from "@novnc/novnc"
-import { ArrowLeft01Icon, ArrowRightToLineIcon, ArrowTurnBackwardIcon, Cancel01Icon, DeletePutBackIcon, KeyboardIcon, Maximize01Icon, Minimize01Icon, ReloadIcon, SentIcon, ZoomInAreaIcon, ZoomOutAreaIcon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, ArrowRightToLineIcon, ArrowTurnBackwardIcon, Cancel01Icon, DeletePutBackIcon, KeyboardIcon, ReloadIcon, SentIcon, ZoomInAreaIcon, ZoomOutAreaIcon } from "@hugeicons/core-free-icons"
 import { Input } from "@/components/ui/input"
 import { useNativeAction, usePost } from "./native"
-import { PaneButton, PaneHead, PaneTitle } from "./Pane"
+import { PaneButton, PaneHead, PaneTitle, WindowButtons } from "./Pane"
 import { meter, type VncStats } from "./vncMeter"
 
 /** Where the screen comes from: a WebSocket's URL, or a line already open. */
@@ -209,13 +209,7 @@ export function VncPane({
           onClick={() => setFit((f) => !f)}
           title={fit ? "Actual size; drag to pan on a touch screen" : "Fit the screen in the pane"}
         />
-        {!narrow && (
-          <PaneButton
-            icon={maximized ? Minimize01Icon : Maximize01Icon}
-            onClick={onToggleMaximized}
-            title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
-          />
-        )}
+        <WindowButtons narrow={narrow} maximized={maximized} onToggleMaximized={onToggleMaximized} />
         {!narrow && <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close" />}
       </PaneHead>
       {typing && (

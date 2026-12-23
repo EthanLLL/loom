@@ -1,4 +1,5 @@
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
+import { Maximize01Icon, Minimize01Icon, SquareArrowUpRightIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { cn } from "cn"
@@ -94,5 +95,36 @@ export function PaneNote({ failed, children }: { failed?: boolean; children: Rea
     <div className={cn("px-6 py-8 text-center font-sans text-sm text-muted-foreground", failed && "text-destructive")}>
       {children}
     </div>
+  )
+}
+
+/**
+ * A window's own two, beside its close: into a browser window of its own,
+ * and filling the desk. Neither on a phone, nor in a window already popped
+ * out, which has nothing to fill.
+ */
+export function WindowButtons({
+  narrow,
+  maximized,
+  onToggleMaximized,
+  esc = "Esc",
+}: {
+  narrow: boolean
+  maximized: boolean
+  onToggleMaximized: () => void
+  // How Esc is said to give the others back.
+  esc?: string
+}) {
+  const win = useWindow()
+  if (narrow || win?.popped) return null
+  return (
+    <>
+      {win?.popOut && <PaneButton icon={SquareArrowUpRightIcon} onClick={win.popOut} title="Into a window of its own" />}
+      <PaneButton
+        icon={maximized ? Minimize01Icon : Maximize01Icon}
+        onClick={onToggleMaximized}
+        title={maximized ? `Back among the other windows (${esc})` : "Fill the desk"}
+      />
+    </>
   )
 }

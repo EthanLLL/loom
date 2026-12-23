@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, Cancel01Icon, Maximize01Icon, Minimize01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, Cancel01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -30,6 +30,7 @@ import {
   setFull,
   spaceOf,
   useDesk,
+  winOf,
   type Desk as DeskState,
   type Leaf,
   type Side,
@@ -40,7 +41,7 @@ import type { Drag } from "./drag"
 import { filed, ROOT } from "./directories"
 import { Login } from "./Login"
 import { MovePicker } from "./MovePicker"
-import { PaneButton, PaneHead, PaneTitle } from "./Pane"
+import { PaneButton, PaneHead, PaneTitle, WindowButtons } from "./Pane"
 import { usePush, useVisible } from "./push"
 import { Search } from "./Search"
 import { SettingsDialog } from "./Settings"
@@ -93,6 +94,25 @@ function takeSessionParam(): string | null {
   return id
 }
 
+// A window popped out of the desk: `?window=` names it, and the page shows
+// it alone. Kept in the address bar, so a reload shows it again.
+const popped = (() => {
+  const key = new URLSearchParams(location.search).get("window")
+  return key ? winOf(key) : null
+})()
+
+// Into a browser window of its own, as big as it was on the desk; named by
+// it, so popping it out again brings that one back rather than a second.
+function popOut(key: string, size: { width: number; height: number }): boolean {
+  const url = new URL(location.href)
+  url.search = new URLSearchParams({ window: key }).toString()
+  url.hash = ""
+  // Wider than a phone's, for the desktop's bar.
+  const w = Math.round(Math.max(720, size.width))
+  const h = Math.round(Math.max(360, size.height))
+  return window.open(url, `loom-window:${key}`, `popup,width=${w},height=${h}`) !== null
+}
+
 const chatKey = (session: string) => keyOf({ kind: "chat", session })
 const canvasKey = (session: string) => keyOf({ kind: "canvas", session })
 
@@ -126,7 +146,9 @@ function App() {
   // Pushed by the server as sessions change; see `useLobby`.
   const push = usePush(authed)
   const visible = useVisible()
-  const narrow = useNarrow()
+  // A popped-out window is never a phone's, however small it is made: it has
+  // no conversation to go back to, its close closes it.
+  const narrow = useNarrow() && !popped
   const compact = useCompact()
   const [drawerOpen, setDrawerOpen] = useState(false)
 
@@ -134,7 +156,7 @@ function App() {
   //
   // Every window — conversations, canvases, terminals, the browser, the apps,
   // a device's screen — tiled across the desk, in workspaces; see desk.ts.
-  const [desk, setDesk] = useDesk()
+  const [desk, setDesk] = useDesk(popped)
   const here = current(desk)
   const shown = leaves(here.root)
   const top = focused(here)
@@ -214,13 +236,35 @@ function App() {
   }, [maximized])
   const toggleFull = (key: string) => setDesk((d) => setFull(d, current(d).full === key ? null : key))
   const closeWin = (key: string) => setDesk((d) => close(d, key))
+  // A popped-out window is told apart from the others by its name.
+  useEffect(() => {
+    if (!popped) return
+    const name =
+      popped.kind === "canvas"
+        ? sessions.find((s) => s.id === popped.session)?.title
+        : popped.kind === "desktop"
+          ? devices.find((d) => d.id === popped.device)?.name
+          : popped.kind === "terminal"
+            ? "Terminal"
+            : popped.kind === "browser"
+              ? "Browser"
+              : popped.kind === "apps"
+                ? "Apps"
+                : undefined
+    if (name) document.title = `${name} · Loom`
+  }, [sessions, devices])
+  // A popped-out window closed is its browser window closed.
+  useEffect(() => {
+    if (popped && shown.length === 0) window.close()
+  }, [shown.length])
 
   // What each session's canvas shows. Per session and kept across switching
   // away (to the terminals, another session, a reload): coming back finds it
   // as it was. Replaced only when something new is opened in it.
   const [canvases, setCanvases] = useState(loadCanvases)
   useEffect(() => {
-    localStorage.setItem(CANVAS_KEY, JSON.stringify(canvases))
+    // A popped-out window's copy would put back what the main one changed since.
+    if (!popped) localStorage.setItem(CANVAS_KEY, JSON.stringify(canvases))
   }, [canvases])
 
   // A session's canvas shown: where it is if it is on the desk, else as a
@@ -644,13 +688,7 @@ function App() {
                 </>
               }
             >
-              {!narrow && (
-                <PaneButton
-                  icon={full ? Minimize01Icon : Maximize01Icon}
-                  onClick={() => toggleFull(key)}
-                  title={full ? "Back among the other windows (Esc outside a shell)" : "Fill the desk"}
-                />
-              )}
+              <WindowButtons narrow={narrow} maximized={full} onToggleMaximized={() => toggleFull(key)} esc="Esc outside a shell" />
               {onlineDevices.length === 0 ? (
                 <PaneButton icon={PlusSignIcon} onClick={() => void addTerminal(undefined, key)} title="New terminal, under this one" />
               ) : (
@@ -732,7 +770,7 @@ function App() {
     // which has the whole screen. Its open states are kept here: see
     // `SidebarProvider`.
     <SidebarProvider
-      open={sidebarOpen && !maximized && (!crowded || peek)}
+      open={!popped && sidebarOpen && !maximized && (!crowded || peek)}
       onOpenChange={(open) => {
         if (crowded) setPeek(open)
         else setSidebarOpen(open)
@@ -744,7 +782,7 @@ function App() {
         "app bg-sidebar font-sans text-foreground" + (maximized ? " maximized" : "")
       }
     >
-      {sidebar}
+      {!popped && sidebar}
       {/* Here rather than in the sidebar, which a phone's drawer unmounts
           while shut. */}
       <SettingsDialog
@@ -764,11 +802,13 @@ function App() {
       {/* sidebar | desk. The target device is a foldable, so a narrow
           viewport is a tall one rather than a reason to restack: the sidebar
           collapses instead, and on a phone one window has the screen. */}
-      <main className="relative flex min-h-0 min-w-0 flex-1 sm:p-1 sm:pl-0">
+      <main className={"relative flex min-h-0 min-w-0 flex-1 sm:p-1" + (popped ? "" : " sm:pl-0")}>
         <Desk
           desk={desk}
           onDesk={setDesk}
           narrow={narrow}
+          popped={popped !== null}
+          onPopOut={(key, size) => popOut(key, size) && closeWin(key)}
           render={renderWin}
           onDrop={(drag, target, side) => void dropped(drag, target, side)}
           empty={

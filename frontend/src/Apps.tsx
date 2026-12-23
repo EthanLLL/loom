@@ -1,7 +1,7 @@
-import { ArrowLeft01Icon, Cancel01Icon, LinkSquare02Icon, Maximize01Icon, Minimize01Icon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, Cancel01Icon, LinkSquare02Icon } from "@hugeicons/core-free-icons"
 import { useState } from "react"
 import type { AppInfo } from "./api"
-import { PaneButton, PaneHead, PaneLink, PaneTitle } from "./Pane"
+import { PaneButton, PaneHead, PaneLink, PaneTitle, WindowButtons } from "./Pane"
 
 /**
  * The apps (`Loom.Apps`) as a home screen: a grid of icons in the user's
@@ -45,13 +45,7 @@ export function Apps({
         {open && (
           <PaneLink icon={LinkSquare02Icon} href={open.url} target="_blank" rel="noopener" title="Open in its own tab" />
         )}
-        {!narrow && (
-          <PaneButton
-            icon={maximized ? Minimize01Icon : Maximize01Icon}
-            onClick={onToggleMaximized}
-            title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
-          />
-        )}
+        <WindowButtons narrow={narrow} maximized={maximized} onToggleMaximized={onToggleMaximized} />
         <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close" />
       </PaneHead>
       {open ? (

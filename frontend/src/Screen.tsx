@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft01Icon, Cancel01Icon, Maximize01Icon, Minimize01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
-import { PaneButton, PaneHead, PaneTitle } from "./Pane"
+import { ArrowLeft01Icon, Cancel01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { PaneButton, PaneHead, PaneTitle, WindowButtons } from "./Pane"
 import type { VncLine } from "./Vnc"
 
 // loom-mac-screen's messages (its Wire.swift): one byte of type, four of
@@ -310,13 +310,7 @@ export function ScreenPane({
         {state === "closed" && (
           <PaneButton icon={ReloadIcon} onClick={() => setAttempt((n) => n + 1)} title="Connect again" />
         )}
-        {!narrow && (
-          <PaneButton
-            icon={maximized ? Minimize01Icon : Maximize01Icon}
-            onClick={onToggleMaximized}
-            title={maximized ? "Back among the other windows (Esc)" : "Fill the desk"}
-          />
-        )}
+        <WindowButtons narrow={narrow} maximized={maximized} onToggleMaximized={onToggleMaximized} />
         {!narrow && <PaneButton icon={Cancel01Icon} onClick={onClose} title="Close" />}
       </PaneHead>
       <div className="relative min-h-0 flex-1 bg-[#1a1a1a]">

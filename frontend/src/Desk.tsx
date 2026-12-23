@@ -48,6 +48,8 @@ export function Desk({
   render,
   onDrop,
   empty,
+  popped,
+  onPopOut,
 }: {
   desk: DeskState
   onDesk: (f: (d: DeskState) => DeskState) => void
@@ -55,6 +57,9 @@ export function Desk({
   render: (leaf: Leaf, visible: boolean) => ReactNode
   onDrop: (drag: Drag, target: string | null, side: Side) => void
   empty: ReactNode
+  // This page is one window popped out of the desk.
+  popped: boolean
+  onPopOut: (key: string, size: { width: number; height: number }) => void
 }) {
   const here = current(desk)
   const { rects, seams } = layout(here.root)
@@ -124,6 +129,15 @@ export function Desk({
               // button to give them back has to stay.
               alone: narrow || shown.length === 1,
               drag: narrow ? null : dragSource(() => ({ move: leaf.id })),
+              popOut:
+                narrow || popped || leaf.win.kind === "chat"
+                  ? null
+                  : () => {
+                      const b = box.current?.getBoundingClientRect()
+                      const rr = rectOf(leaf.id)
+                      onPopOut(leaf.id, { width: (b?.width ?? 0) * (rr?.w ?? 0), height: (b?.height ?? 0) * (rr?.h ?? 0) })
+                    },
+              popped,
             }
             const chat = leaf.win.kind === "chat"
             return (
