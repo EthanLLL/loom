@@ -1,11 +1,9 @@
-import { useState } from "react"
 import { deviceIce, devicePortUrl, deviceRtc, type Device } from "./api"
 import { ScreenPane } from "./Screen"
-import { VncPane, type VncLine } from "./Vnc"
+import type { VncLine } from "./Vnc"
 
-// loom-mac-screen, H.264; macOS's Screen Sharing, VNC, when that isn't there.
+// loom-mac-screen or loom-win-screen, H.264.
 const SCREEN_PORT = 5960
-const VNC_PORT = 5900
 
 // For the STUN servers to answer (or, given a relay, the relay): until a
 // little after the first does, or the most it is waited. Some never answer from some networks
@@ -17,8 +15,8 @@ const OPEN_MS = 8_000
 
 /**
  * One of the user's devices, its own screen: Connect in the Devices dialog.
- * loom-mac-screen's video when the Mac has it, Screen Sharing's VNC when it
- * doesn't. Either is a port on the device, reached directly when the two
+ * loom-mac-screen's video on a Mac, loom-win-screen's on a PC: a port on
+ * the device, reached directly when the two
  * networks let a WebRTC line through (node/rtc.go), or through loom's TURN
  * relay when it has one (lib/loom/turn.ex), so the screen doesn't go round
  * by loom; through loom otherwise (`LoomWeb.DevicePortSocket`).
@@ -33,11 +31,8 @@ export function Desktop({
   onToggleMaximized: () => void
   onClose: () => void
 }) {
-  const [vnc, setVnc] = useState(false)
-  if (vnc) return <VncPane title={device.name} open={() => line(device.id, VNC_PORT)} login={device.id} {...pane} />
-  // A PC has no VNC to fall back to.
-  const onMissing = device.os === "wsl" ? undefined : () => setVnc(true)
-  return <ScreenPane title={device.name} open={() => line(device.id, SCREEN_PORT)} onMissing={onMissing} {...pane} />
+  const server = device.os === "wsl" ? "loom-win-screen" : "loom-mac-screen"
+  return <ScreenPane title={device.name} open={() => line(device.id, SCREEN_PORT)} server={server} {...pane} />
 }
 
 async function line(id: string, port: number): Promise<VncLine> {

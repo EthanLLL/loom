@@ -20,16 +20,18 @@ const missing = (message: string) => message.includes("nothing is listening")
  * (WebCodecs) onto a canvas, the mouse and keys sent back as they happen.
  * The line is whatever `open` gives, direct, relayed or through loom; the
  * pane only speaks the protocol, and tells the Mac what kind of line it is,
- * which decides the picture's size and rate there. `onMissing` is told when nothing answers on the
- * device's port, for Desktop to fall back to VNC; without it, the pane says so.
+ * which decides the picture's size and rate there. `server` names what
+ * should be answering on the device's port, for the pane to say when nothing is.
  *
  * Keys go as positions (KeyboardEvent.code), so the Mac's own input source
- * makes the text; the clipboard is the Mac's.
+ * makes the text. ⌘V or Ctrl+V sends this device's clipboard along, where the
+ * screen says it takes one (loom-mac-screen does; loom-win-screen not yet,
+ * so there the clipboard stays the PC's).
  */
 export function ScreenPane({
   title,
   open,
-  onMissing,
+  server,
   narrow,
   maximized,
   onToggleMaximized,
@@ -37,7 +39,7 @@ export function ScreenPane({
 }: {
   title: ReactNode
   open: () => Promise<VncLine>
-  onMissing?: () => void
+  server: string
   narrow: boolean
   maximized: boolean
   onToggleMaximized: () => void
@@ -50,9 +52,12 @@ export function ScreenPane({
   const [stats, setStats] = useState<{ fps: number; mbps: number; size: string } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const send = useRef<(type: number, body?: object) => void>(() => {})
+  const takesPaste = useRef(false)
+  const pasteText = (text: string) => pasteWith(send.current, text)
+  const catcher = useRef<HTMLTextAreaElement>(null)
 
-  const latest = useRef({ open, onMissing })
-  latest.current = { open, onMissing }
+  const latest = useRef({ open, server })
+  latest.current = { open, server }
 
   useEffect(() => {
     const el = canvas.current
@@ -74,9 +79,7 @@ export function ScreenPane({
 
     const fail = (message: string) => {
       if (gone) return
-      const { onMissing } = latest.current
-      if (missing(message) && onMissing) onMissing()
-      else setError(missing(message) ? "Nothing serves this screen: is loom-win-screen installed on the PC?" : message)
+      setError(missing(message) ? `Nothing serves this screen: is ${latest.current.server} installed there?` : message)
       setState("closed")
     }
 
@@ -129,7 +132,8 @@ export function ScreenPane({
 
     const handle = (type: number, body: Uint8Array) => {
       if (type === CONFIG) {
-        const c = JSON.parse(new TextDecoder().decode(body)) as { codec: string; width: number; height: number }
+        const c = JSON.parse(new TextDecoder().decode(body)) as { codec: string; width: number; height: number; paste?: boolean }
+        takesPaste.current = c.paste === true
         if (config && config.codec === c.codec && config.codedWidth === c.width && config.codedHeight === c.height) return
         config = { codec: c.codec, codedWidth: c.width, codedHeight: c.height, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" }
         if (decoder!.state === "closed") makeDecoder()
@@ -226,11 +230,36 @@ export function ScreenPane({
       input({ t: "wheel", dx: e.deltaX * k, dy: e.deltaY * k })
     }
     const onKey = (e: KeyboardEvent) => {
+      // A paste: read this device's clipboard (the browser asks once), the ⌘
+      // or Ctrl went through already and stays held. Without the clipboard
+      // API, let the browser's own paste land in the hidden field, where
+      // `paste` takes it; on a Mac that works only now and then, Chrome's
+      // Edit menu not always seeing the field focused in time.
+      if (
+        e.type === "keydown" &&
+        e.code === "KeyV" &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        takesPaste.current
+      ) {
+        if (navigator.clipboard?.readText) {
+          e.preventDefault()
+          navigator.clipboard.readText().then(pasteText, () => pasteText(""))
+        } else {
+          catcher.current?.focus()
+          setTimeout(() => el.focus())
+        }
+        return
+      }
       e.preventDefault()
       input({ t: "key", code: e.code, down: e.type === "keydown" })
     }
-    // Keys held when the focus goes would stay down on the Mac.
-    const onBlur = () => input({ t: "release" })
+    // Keys held when the focus goes would stay down on the Mac; not on the
+    // way to the hidden field.
+    const onBlur = (e: FocusEvent) => {
+      if (e.relatedTarget !== catcher.current) input({ t: "release" })
+    }
     const noMenu = (e: Event) => e.preventDefault()
     el.addEventListener("pointermove", onMove)
     el.addEventListener("pointerdown", onDown)
@@ -251,6 +280,11 @@ export function ScreenPane({
       el.removeEventListener("contextmenu", noMenu)
     }
   }, [])
+
+  const paste = (e: React.ClipboardEvent) => {
+    e.preventDefault()
+    pasteText(e.clipboardData.getData("text/plain"))
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -297,8 +331,24 @@ export function ScreenPane({
           </div>
         )}
       </div>
+      {/* Where a paste lands on its way to the Mac; see onKey. */}
+      <textarea
+        ref={catcher}
+        className="pointer-events-none fixed top-0 left-0 size-px opacity-0"
+        onPaste={paste}
+        tabIndex={-1}
+        aria-hidden="true"
+      />
     </div>
   )
+}
+
+// Text goes to the Mac's pasteboard and is pasted there; anything else
+// (nothing, a picture, a clipboard the browser wasn't let read) pastes
+// whatever the Mac has.
+function pasteWith(send: (type: number, body?: object) => void, text: string) {
+  if (text && new TextEncoder().encode(text).length < 1 << 20) send(INPUT, { t: "paste", text })
+  else for (const down of [true, false]) send(INPUT, { t: "key", code: "KeyV", down })
 }
 
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {

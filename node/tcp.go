@@ -11,8 +11,8 @@ import (
 )
 
 // A TCP connection to a port on this device's loopback, its bytes relayed
-// over loom's connection: how the browser reaches the Mac's own screen
-// sharing (VNC on 5900) when it cannot reach the device directly (rtc.go).
+// over loom's connection: how the browser reaches a screen on the device
+// (loom-mac-screen's 5960) when it cannot reach the device directly (rtc.go).
 // Loopback only: the user already has a shell here, so a local port gives
 // them nothing new, while another host would make the device a proxy.
 //
@@ -21,8 +21,8 @@ import (
 //
 // Like everything else, a tunnel ends with the connection.
 
-// Bytes from the browser waiting for the port. VNC's client side is small —
-// keys, pointer moves, update requests — so a full queue means the far end
+// Bytes from the browser waiting for the port. A viewer's side is small —
+// keys, pointer moves, now and then a paste — so a full queue means the far end
 // has stopped reading, and the stream, which cannot lose bytes, is closed.
 const tcpInputQueue = 1024
 

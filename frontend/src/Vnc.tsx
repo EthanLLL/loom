@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import RFB from "@novnc/novnc"
 import { ArrowLeft01Icon, ArrowRightToLineIcon, ArrowTurnBackwardIcon, Cancel01Icon, DeletePutBackIcon, KeyboardIcon, Maximize01Icon, Minimize01Icon, ReloadIcon, SentIcon, ZoomInAreaIcon, ZoomOutAreaIcon } from "@hugeicons/core-free-icons"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useNativeAction, usePost } from "./native"
 import { PaneButton, PaneHead, PaneTitle } from "./Pane"
@@ -20,19 +19,17 @@ export type VncLine = {
 
 /**
  * A screen over VNC, drawn by noVNC, in a pane of the right-hand column:
- * loom's own browser (Browser.tsx) or one of the user's devices (Desktop.tsx).
+ * loom's own browser (Browser.tsx), x11vnc's, which asks for no login.
  * `open` is asked for a line on every attempt; a failure it throws, or the
  * reason a WebSocket is closed with, is what the pane says.
  *
  * `native` names the iOS app's actions and pane state (ios/Pane.tsx), for the
- * one shown there. `login` is where to remember the user name, for a screen
- * that asks for one (a Mac's).
+ * one shown there.
  */
 export function VncPane({
   title,
   open,
   native,
-  login,
   narrow,
   maximized,
   onToggleMaximized,
@@ -41,7 +38,6 @@ export function VncPane({
   title: ReactNode
   open: () => Promise<VncLine>
   native?: string
-  login?: string
   narrow: boolean
   maximized: boolean
   onToggleMaximized: () => void
@@ -54,7 +50,6 @@ export function VncPane({
   const [note, setNote] = useState<string | null>(null)
   const [stats, setStats] = useState<VncStats | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [asking, setAsking] = useState(false)
   const [attempt, setAttempt] = useState(0)
   // Fit the whole screen in the pane, or show it at 1:1 and pan by dragging;
   // a phone wants the second to read anything.
@@ -83,7 +78,6 @@ export function VncPane({
     setNote(null)
     setStats(null)
     setError(null)
-    setAsking(false)
 
     void (async () => {
       try {
@@ -111,12 +105,10 @@ export function VncPane({
       r.background = "transparent"
       r.addEventListener("connect", () => setState("connected"))
       r.addEventListener("disconnect", () => {
-        setAsking(false)
         setState("closed")
         // The close event may land after noVNC's.
         setTimeout(() => !gone && reason && setError(reason))
       })
-      r.addEventListener("credentialsrequired", () => setAsking(true))
       r.addEventListener("securityfailure", (e) =>
         setError((e as CustomEvent<{ reason?: string }>).detail.reason || "the login was refused"),
       )
@@ -254,19 +246,9 @@ export function VncPane({
       )}
       <div className="relative min-h-0 flex-1">
         <div className="absolute inset-0 bg-[#1a1a1a]" ref={screen} onPaste={paste} />
-        {(asking || error) && (
+        {error && (
           <div className="absolute inset-0 flex items-center justify-center p-4 font-sans">
-            {asking ? (
-              <VncLogin
-                storeKey={login}
-                onSubmit={(username, password) => {
-                  setAsking(false)
-                  rfb.current?.sendCredentials({ username, password })
-                }}
-              />
-            ) : (
-              <p className="max-w-sm rounded-lg bg-background px-4 py-3 text-sm text-muted-foreground shadow">{error}</p>
-            )}
+            <p className="max-w-sm rounded-lg bg-background px-4 py-3 text-sm text-muted-foreground shadow">{error}</p>
           </div>
         )}
       </div>
@@ -286,52 +268,4 @@ function setView(r: RFB, fit: boolean, narrow: boolean) {
   r.scaleViewport = fit
   r.clipViewport = !fit
   r.dragViewport = !fit && narrow
-}
-
-/**
- * The screen's own login — a Mac's user and password. The name is kept on
- * this device for next time; the password is left to the browser's password
- * manager, which the field names invite.
- */
-function VncLogin({ storeKey, onSubmit }: { storeKey?: string; onSubmit: (username: string, password: string) => void }) {
-  const key = storeKey && `loom_vnc_user:${storeKey}`
-  const [username, setUsername] = useState(() => (key && localStorage.getItem(key)) || "")
-  const [password, setPassword] = useState("")
-  return (
-    <form
-      className="flex w-full max-w-xs flex-col gap-2 rounded-xl bg-background p-4 shadow"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (key) localStorage.setItem(key, username)
-        onSubmit(username, password)
-      }}
-    >
-      <div className="text-sm font-medium">Log in to this screen</div>
-      <Input
-        value={username}
-        onChange={(e) => setUsername(e.target.value)}
-        placeholder="User"
-        name="username"
-        autoComplete="username"
-        autoCapitalize="off"
-        autoCorrect="off"
-        spellCheck={false}
-        autoFocus={username === ""}
-        className="max-sm:text-base"
-      />
-      <Input
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        placeholder="Password"
-        name="password"
-        autoComplete="current-password"
-        autoFocus={username !== ""}
-        className="max-sm:text-base"
-      />
-      <Button type="submit" disabled={password === ""}>
-        Connect
-      </Button>
-    </form>
-  )
 }

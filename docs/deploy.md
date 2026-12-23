@@ -427,11 +427,10 @@ in `/etc/wsl.conf`; without systemd it is started in the background and does
 not survive a restart. Installing against a second Loom adds it; one device can serve
 several.
 
-Connect, for macOS devices, shows the Mac's screen. It needs on the Mac either
-[loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen) (H.264, on
-`127.0.0.1:5960`) or Screen Sharing turned on (System Settings → General →
-Sharing), which Loom uses over VNC on 5900 when the first is not running. The
-browser reaches the Mac directly over WebRTC when the networks allow it, using
+Connect, for macOS devices, shows the Mac's screen. It needs
+[loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen) on the Mac
+(H.264, on `127.0.0.1:5960`). ⌘V in its window pastes the clipboard of the
+device you are watching from. The browser reaches the Mac directly over WebRTC when the networks allow it, using
 public STUN servers; otherwise through a TURN relay, if one is configured; and
 otherwise Loom relays it over `/devices/<id>/port/<port>`, which goes over TCP
 through wherever Loom runs and is the slowest of the three.

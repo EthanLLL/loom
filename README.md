@@ -84,8 +84,7 @@ dials out to Loom, so agents can run commands and read and write files there,
 and you can open terminals on it. One-line install from the Devices dialog.
 
 **Connect.** A Mac's own screen in a window, over WebRTC: H.264 from
-[loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen), or macOS
-Screen Sharing when that is not running. Direct when the networks allow it,
+[loom-mac-screen](https://github.com/EthanLLL/loom-mac-screen). Direct when the networks allow it,
 otherwise through a TURN relay or Loom itself.
 
 **Browser.** An optional Chromium that agents drive over CDP, with logins
