@@ -159,8 +159,13 @@ defmodule Loom.Push do
     {:noreply, state}
   end
 
-  def handle_cast({:gone, endpoint}, state) do
-    Logger.info("Loom.Push: #{endpoint} is gone; dropping it")
+  # Apple says why and since when (`Unregistered`, a timestamp in ms): a
+  # device that keeps offering a token dead for weeks shows up here.
+  def handle_cast({:gone, endpoint, status, body}, state) do
+    Logger.info(
+      "Loom.Push: #{endpoint} is gone (#{status} #{String.slice(body, 0, 200)}); dropping it"
+    )
+
     {:noreply, drop(state, endpoint)}
   end
 
@@ -253,12 +258,12 @@ defmodule Loom.Push do
         {:ok, status, _body} when status in 200..299 ->
           :ok
 
-        {:ok, status, _body} when status in [404, 410] ->
-          GenServer.cast(server, {:gone, sub.endpoint})
+        {:ok, status, body} when status in [404, 410] ->
+          GenServer.cast(server, {:gone, sub.endpoint, status, body})
 
         {:ok, 400, body} when is_map_key(sub, :topic) and is_binary(body) ->
           if body =~ "BadDeviceToken",
-            do: GenServer.cast(server, {:gone, sub.endpoint}),
+            do: GenServer.cast(server, {:gone, sub.endpoint, 400, body}),
             else: Logger.warning("Loom.Push: #{sub.endpoint} answered 400 #{body}")
 
         other ->
