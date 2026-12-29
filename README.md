@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/self--hosted-single%20user-555" alt="Self-hosted, single user">
 </p>
 
-https://github.com/user-attachments/assets/89cd8580-e03d-45fa-81c8-8a515bc67d31
+https://github.com/user-attachments/assets/bdd8a9d8-3768-4293-8599-9fdebdef9765
 
 A single-user, self-hosted front end for coding agents. Sessions live on your
 server, not in a tab:
