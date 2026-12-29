@@ -3,7 +3,6 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { TimelineItem } from "../agent"
-import { native } from "../native"
 import { Item } from "./Items"
 
 // How many items are rendered at first, and added each time the reader nears
@@ -35,23 +34,6 @@ export function Timeline({
   target: { key: string; at: number } | null
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  // What scrolls: this box, or in the iOS app the document itself (App.css).
-  const scroller = () => (native ? (document.scrollingElement as HTMLElement | null) : ref.current)
-  // A finger on the screen, or the glide after it: in the iOS app, what tells
-  // the reader's scrolling from WebKit's.
-  const touchingRef = useRef(false)
-  // The finger alone: what it moves is the reader's, while the bounce at the
-  // end after it lets go, which goes up too, is WebKit's.
-  const fingerRef = useRef(false)
-  // The wait after the finger lifts for the glide to end. Kept across
-  // renders: the listeners below are added afresh on each, and clearing it
-  // with them left the timeline thinking a finger was still down.
-  const glideRef = useRef(0)
-  // The viewport's height at the last look. In the iOS app it shrinks by
-  // what the keyboard or a taller composer covers.
-  const heightRef = useRef(window.innerHeight)
-  // Where the document was at the last scroll, to tell up from down.
-  const lastTopRef = useRef(0)
   const pinnedRef = useRef(true)
   // The ref decides whether to follow; this only drives the button, so a
   // scroll that does not cross the line re-renders nothing.
@@ -84,7 +66,7 @@ export function Timeline({
 
   // Rendered ones first; then a page from the server, shown as it arrives.
   const showMore = () => {
-    const el = scroller()
+    const el = ref.current
     if (!el || growFromRef.current !== null || (hidden === 0 && !earlier)) return
     const mark = { height: el.scrollHeight, first }
     growFromRef.current = mark
@@ -102,7 +84,7 @@ export function Timeline({
   }
 
   useLayoutEffect(() => {
-    const el = scroller()
+    const el = ref.current
     const from = growFromRef.current
     // A page that has arrived but is not rendered yet: wait for it.
     if (!el || from === null || first === from.first || revealRef.current) return
@@ -117,16 +99,16 @@ export function Timeline({
   const gapFromRef = useRef<number | null>(null)
   const gapKey = items.find((item) => item.kind === "gap")?.key
   const fill = useCallback(() => {
-    const el = scroller()
-    const gap = (native ? document : ref.current)?.querySelector("[data-gap]")
+    const el = ref.current
+    const gap = ref.current?.querySelector("[data-gap]")
     if (!el || !gap) return Promise.resolve()
-    const view = native ? { top: 0, height: window.innerHeight } : el.getBoundingClientRect()
+    const view = el.getBoundingClientRect()
     const fromBelow = gap.getBoundingClientRect().top < view.top + view.height / 2
     if (fromBelow) gapFromRef.current = el.scrollHeight
     return fillGap(fromBelow)
   }, [fillGap])
   useLayoutEffect(() => {
-    const el = scroller()
+    const el = ref.current
     const from = gapFromRef.current
     if (!el || from === null) return
     gapFromRef.current = null
@@ -152,7 +134,7 @@ export function Timeline({
       setTop(seqOf(items[Math.max(0, index - 10)]))
       return
     }
-    const el = (native ? document : ref.current)?.querySelector("[data-target]")
+    const el = ref.current?.querySelector("[data-target]")
     if (!el) return
     reachedRef.current = target.at
     pinnedRef.current = false
@@ -167,12 +149,12 @@ export function Timeline({
   }, [marked])
 
   const measure = () => {
-    const el = scroller()
+    const el = ref.current
     if (el) setFar(el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight)
   }
 
   const onScroll = () => {
-    const el = scroller()
+    const el = ref.current
     if (!el) return
     measure()
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
@@ -180,21 +162,6 @@ export function Timeline({
     if (jumpingRef.current) {
       if (!atBottom) return
       jumpingRef.current = false
-    }
-    // In the iOS app the document scrolls, and WebKit moves it on its own
-    // whenever the glass over it changes; only a finger leaves the end, and
-    // any way up at all does, so a short drag is not pulled back down. Only
-    // the very end follows it again: near it, a glide up from a short drag
-    // would otherwise be taken for a return.
-    if (native) {
-      const up = el.scrollTop < lastTopRef.current - 1
-      lastTopRef.current = el.scrollTop
-      const leaving = fingerRef.current && up
-      const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 4
-      if (leaving === !pinnedRef.current || (!leaving && !atEnd)) return
-      pinnedRef.current = !leaving
-      setPinned(!leaving)
-      return
     }
     pinnedRef.current = atBottom
     setPinned(atBottom)
@@ -205,14 +172,9 @@ export function Timeline({
     jumpingRef.current = false
   }
 
-  // Not under a finger: following the end then would fight it. The end is
-  // where the last screenful starts, not "as far as it goes": under the iOS
-  // app's glass, WebKit lets a page no taller than the screen scroll on by
-  // the top bar's height, which would put a short conversation's start under
-  // the title.
   const follow = () => {
-    const el = scroller()
-    if (el && pinnedRef.current && !touchingRef.current) el.scrollTop = el.scrollHeight - el.clientHeight
+    const el = ref.current
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight - el.clientHeight
   }
 
   // The last message sent, undefined until the first look. Sending one is
@@ -230,61 +192,14 @@ export function Timeline({
     measure()
   }, [items])
 
-  // The document's own events in the iOS app. A resize there is the keyboard
-  // or the composer growing or shrinking: the end stays in sight if it was
-  // followed, and otherwise what was just above the foot stays there, as
-  // Messages keeps it.
-  useEffect(() => {
-    if (!native) return
-    const onTouchStart = () => {
-      window.clearTimeout(glideRef.current)
-      touchingRef.current = true
-      fingerRef.current = true
-      cancelJump()
-    }
-    const onTouchEnd = () => {
-      fingerRef.current = false
-      window.clearTimeout(glideRef.current)
-      glideRef.current = window.setTimeout(() => {
-        touchingRef.current = false
-        follow()
-      }, 1500)
-    }
-    // Not under a finger or its glide either: the glass changing as the page
-    // scrolls resizes it too, a few pixels at a time, and moving the page for
-    // those fights the reader's scrolling.
-    const onResize = () => {
-      const el = scroller()
-      const shrunk = heightRef.current - window.innerHeight
-      heightRef.current = window.innerHeight
-      if (touchingRef.current) return
-      if (pinnedRef.current) follow()
-      else if (el) el.scrollTop += shrunk
-      measure()
-    }
-    window.addEventListener("scroll", onScroll)
-    window.addEventListener("touchstart", onTouchStart, { passive: true })
-    window.addEventListener("touchend", onTouchEnd, { passive: true })
-    window.addEventListener("touchcancel", onTouchEnd, { passive: true })
-    window.addEventListener("resize", onResize)
-    return () => {
-      window.removeEventListener("scroll", onScroll)
-      window.removeEventListener("touchstart", onTouchStart)
-      window.removeEventListener("touchend", onTouchEnd)
-      window.removeEventListener("touchcancel", onTouchEnd)
-      window.removeEventListener("resize", onResize)
-    }
-  })
-  useEffect(() => () => window.clearTimeout(glideRef.current), [])
 
   // The scroller's own height, which the composer growing or shrinking
-  // changes (and a resized window or tile): as in the iOS app, the end stays
-  // in sight if it was followed, and otherwise what was just above the foot
-  // stays there.
+  // changes (and a resized window or tile): the end stays in sight if it was
+  // followed, and otherwise what was just above the foot stays there.
   const clientRef = useRef<number | null>(null)
   useEffect(() => {
     const el = ref.current
-    if (native || !el) return
+    if (!el) return
     const observer = new ResizeObserver(() => {
       const shrunk = (clientRef.current ?? el.clientHeight) - el.clientHeight
       clientRef.current = el.clientHeight
@@ -298,7 +213,7 @@ export function Timeline({
   }, [])
 
   const toBottom = () => {
-    const el = scroller()
+    const el = ref.current
     if (!el) return
     // Pinned straight away, not when the smooth scroll lands: output arriving
     // mid-scroll should be followed, not left behind.
@@ -321,9 +236,9 @@ export function Timeline({
         // Kept in place by hand when something lands above (`growFromRef`),
         // as WebKit has no scroll anchoring: Chrome's own on top of that
         // moved it twice.
-        className={native ? undefined : "min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"}
+        className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
         ref={ref}
-        onScroll={native ? undefined : onScroll}
+        onScroll={onScroll}
         onWheel={cancelJump}
         onTouchStart={cancelJump}
       >
@@ -374,7 +289,7 @@ export function Timeline({
         <Button
           variant="outline"
           size="icon"
-          className={(native ? "fixed" : "absolute") + " bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-background shadow-md dark:bg-background"}
+          className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-background shadow-md dark:bg-background"
           onClick={toBottom}
           title="Jump to the latest"
           aria-label="Jump to the latest"

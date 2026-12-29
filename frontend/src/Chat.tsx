@@ -6,7 +6,6 @@ import { ChatContext, type ChatScope } from "./chat/context"
 import { OutputLink as OutputLinkButton } from "./chat/Files"
 import { Timeline } from "./chat/Timeline"
 import { OutputLink } from "./outputLink"
-import { native } from "./native"
 import { useVisible } from "./push"
 import { useAgent } from "./useAgent"
 import { useAttachments, useFileDrop, type Attachments } from "./useAttachments"
@@ -30,14 +29,12 @@ type Props = {
   // `at` makes the same hit picked twice a second jump.
   focus?: { seq: number; at: number } | null
   // Whether the conversation is in front of the user, the page being
-  // visible aside: not under a maximized column, a drawer or the app's list.
+  // visible aside: not under a maximized column or a drawer.
   looking?: boolean
   // A turn left outputs (their top-level paths), or a message brought
   // attachments (no paths).
   onFilesChanged: (outputs: string[]) => void
-  // The bar and the box are the caller's: the browser's own (chat/Header,
-  // chat/Composer), or the iOS app's composer and no bar, the app drawing
-  // its own. So each bundle carries only the ones it shows.
+  // The bar and the box are the caller's (chat/Header, chat/Composer).
   header?: (parts: ChatParts) => ReactNode
   composer: (parts: ChatParts) => ReactNode
 }
@@ -125,10 +122,8 @@ export function Chat({
   const attachments = useAttachments(session.id)
   // Dropping is accepted anywhere in the conversation, not just on the
   // composer: by the time you have dragged a screenshot this far, aiming at a
-  // 40-pixel target is the last thing you want to do. In the iOS app the
-  // native composer takes drops instead.
-  const drop = useFileDrop(attachments.add)
-  const dropping = native ? { dragging: false, handlers: {} } : drop
+  // 40-pixel target is the last thing you want to do.
+  const dropping = useFileDrop(attachments.add)
 
   const send = (text: string) => {
     submit(text, attachments.ready)

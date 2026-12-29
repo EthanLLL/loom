@@ -88,25 +88,6 @@
   }
 }
 
-/* The iOS app's main web view (native.ts) is one conversation that scrolls
-   as a document rather than in a box: the app tells WebKit what its glass
-   covers (`obscuredContentInsets`), which keeps the end of the transcript
-   clear of the composer while what scrolls still shows through the glass.
-   That only works for the document's own scrolling. */
-html.native-main,
-html.native-main body,
-html.native-main #root {
-  height: auto;
-  min-height: 100%;
-  overflow: visible;
-}
-/* The timeline keeps its place by hand when history lands above
-   (chat/Timeline.tsx); a WebKit that anchors scrolling too would move it
-   twice. */
-html.native-main {
-  overflow-anchor: none;
-}
-
 /* A pixel icon's two frames (BackendIcon): the first for half of `--frame`,
    the second for the rest, swapped without easing. Held on the first where
    motion is unwanted. */

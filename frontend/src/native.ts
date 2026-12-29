@@ -1,15 +1,10 @@
 import { useEffect, useRef } from "react"
 
 /**
- * The iOS app (its own repository, loom-ios). SwiftUI owns the whole layout there
- * — the session list, every bar and button, the composer, the terminals — and
- * the page renders only what goes under the glass, in one of two web views:
- *
- * - `main` (`?surface=main`): one conversation's transcript, plus what is not
- *   worth a native copy (search, settings, sign-in). It also holds the
- *   socket, the lobby and the API for the app, which drives it through here.
- * - `pane` (`?surface=pane`): what the right-hand column shows below its
- *   glass bar, the canvas or Loom's browser.
+ * The iOS app (its own repository, loom-ios). It is native throughout — the
+ * session list, the conversation, the composer, the files — but for one web
+ * view, the pane (`?surface=pane`, ios/Pane.tsx): what its right-hand column
+ * shows below its glass bar, a canvas page or Loom's browser.
  *
  * The app adds a script handler named `loom`; its presence is how the page
  * knows. The page tells the app what changed with `post`; the app does
@@ -26,17 +21,13 @@ const handler: Handler | undefined = (window as { webkit?: { messageHandlers?: {
 
 const asked = new URLSearchParams(location.search).get("surface")
 
-/** Which of the app's web views this page is: it says so in the address. An
- * app from before this layout loads the plain address and gets the page as
- * a browser has it. */
-export const surface: "main" | "pane" | null =
-  handler !== undefined && (asked === "main" || asked === "pane") ? asked : null
+/** Whether this page is the app's pane: it says so in the address. */
+export const surface: "pane" | null = handler !== undefined && asked === "pane" ? asked : null
 
 /** Whether this page is inside the iOS app. */
 export const native = surface !== null
 
 if (native) {
-  document.documentElement.classList.add("native", `native-${surface}`)
   // An app, not a document: no pinch zoom, which also keeps WebKit from
   // holding on to a zoom or an offset when the Duo folds or unfolds.
   const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
@@ -54,12 +45,6 @@ export function usePost(message: Record<string, unknown>, on = true): void {
   useEffect(() => {
     if (on) post(JSON.parse(json))
   }, [json, on])
-}
-
-/** Tell the app the theme's colours, so what is around the page matches:
- * `background` the backdrop (the sidebar's), `page` the conversation's own. */
-export function tellNativeTheme(background: string, page: string, dark: boolean): void {
-  post({ theme: { background, page, dark } })
 }
 
 /** Run `run` when the app asks for `action`, with what it sent along. */

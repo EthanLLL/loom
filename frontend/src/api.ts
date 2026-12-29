@@ -770,17 +770,6 @@ async function apiCall<T>(url: string, init: RequestInit): Promise<T> {
   return body
 }
 
-/** Quick Ask: what a message from Siri or Shortcuts starts; a null model is the first one the backend lists. */
-export type QuickAsk = { backend: AgentBackend; model: string | null }
-
-export function quickAskSettings(): Promise<QuickAsk> {
-  return apiCall("/api/quick-ask/settings", { method: "GET" })
-}
-
-export function setQuickAsk(settings: QuickAsk): Promise<QuickAsk> {
-  return apiCall("/api/quick-ask/settings", { method: "PUT", body: JSON.stringify(settings) })
-}
-
 /** Register a device: it comes back with its one-time install code. */
 export function createDevice(name: string): Promise<{ node: Device; code: string }> {
   return apiCall("/api/devices", { method: "POST", body: JSON.stringify({ name }) })
@@ -840,21 +829,6 @@ export function savePushSubscription(subscription: PushSubscriptionJSON, test: b
   return apiCall("/api/push/subscriptions", {
     method: "POST",
     body: JSON.stringify({ subscription, origin: window.location.origin, test }),
-  })
-}
-
-/**
- * The iOS app's own notifications, through Apple: its device token (hex),
- * bundle id and whether it is a development build. Comes back with the
- * endpoint the server knows the device by.
- */
-export function saveAppPushToken(
-  apns: { token: string; topic: string; sandbox: boolean },
-  test: boolean,
-): Promise<{ endpoint: string }> {
-  return apiCall("/api/push/subscriptions", {
-    method: "POST",
-    body: JSON.stringify({ subscription: { apns }, origin: window.location.origin, test }),
   })
 }
 

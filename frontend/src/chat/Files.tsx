@@ -23,7 +23,6 @@ import {
 } from "../api"
 import { itemForAttachment, itemForOutput, itemForPath, type CanvasItem } from "../canvasItems"
 import { dragSource } from "../drag"
-import { native } from "../native"
 import { formatBytes } from "../format"
 import type { Attachment as Pending } from "../useAttachments"
 import { useChat } from "./context"
@@ -147,10 +146,10 @@ export function SentFiles({ files }: { files: AgentFile[] }) {
 
 /**
  * A file that opens in the canvas, dragged onto the desk: the session's
- * canvas there, showing it. Not in the iOS app, which has no desk.
+ * canvas there, showing it.
  */
 function canvasDrag(sessionId: string, item: CanvasItem | null) {
-  if (native || !item) return undefined
+  if (!item) return undefined
   return dragSource(() => ({ open: { kind: "canvas", session: sessionId }, item }))
 }
 
