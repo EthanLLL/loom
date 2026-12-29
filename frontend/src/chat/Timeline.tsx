@@ -277,6 +277,26 @@ export function Timeline({
   })
   useEffect(() => () => window.clearTimeout(glideRef.current), [])
 
+  // The scroller's own height, which the composer growing or shrinking
+  // changes (and a resized window or tile): as in the iOS app, the end stays
+  // in sight if it was followed, and otherwise what was just above the foot
+  // stays there.
+  const clientRef = useRef<number | null>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (native || !el) return
+    const observer = new ResizeObserver(() => {
+      const shrunk = (clientRef.current ?? el.clientHeight) - el.clientHeight
+      clientRef.current = el.clientHeight
+      if (shrunk === 0) return
+      if (pinnedRef.current) follow()
+      else el.scrollTop += shrunk
+      measure()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   const toBottom = () => {
     const el = scroller()
     if (!el) return

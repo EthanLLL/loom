@@ -104,8 +104,14 @@ export function Composer({
       return
     }
 
+    // Collapsing the box to measure it would let the timeline above grow
+    // for that moment, and a reader within a line of its end would be
+    // clamped back by the difference and stay there. Its frame holds still.
+    const box = el.parentElement
+    if (box) box.style.minHeight = box.offsetHeight + "px"
     el.style.height = "auto"
     const content = el.scrollHeight - padding
+    if (box) box.style.minHeight = ""
 
     if (!multiline && (text.includes("\n") || content > line * 1.5)) {
       wrappedAt.current = text.length
