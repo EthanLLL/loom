@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/self--hosted-single%20user-555" alt="Self-hosted, single user">
 </p>
 
-https://github.com/user-attachments/assets/98ce22ab-07c6-4d59-a75f-6b84845c73d3
+https://github.com/user-attachments/assets/89cd8580-e03d-45fa-81c8-8a515bc67d31
 
 A single-user, self-hosted front end for coding agents. Sessions live on your
 server, not in a tab:
@@ -53,9 +53,11 @@ are windows tiled side by side, in workspaces of their own; on a phone, one
 at a time.
 
 **Canvas.** Whatever an agent writes to the session's `output/` opens beside
-the chat: pages, charts, images, video, PDF, Markdown, tables. A file tree
-lists every upload and output of the session. Pages run sandboxed on an opaque
-origin. Slides are reveal.js decks served by Loom itself, with a PDF button.
+the chat: pages, charts, images, video, PDF, Markdown, tables. Its files
+browse like a photo library: an album per session, uploads and outputs
+together, newest first, and any session's album opens in any canvas. Pages
+run sandboxed on an opaque origin. Slides are reveal.js decks served by Loom
+itself, with a PDF button.
 
 **Terminals.** Real PTYs, on the server or on one of your devices. They
 outlive the tab and can be shared by two devices.
@@ -142,8 +144,6 @@ Open http://localhost:5173. The password is `LOOM_PASSWORD` (`loom` in dev).
 <a href="https://github.com/EthanLLL/loom/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=EthanLLL/loom" alt="Contributors">
 </a>
-
-Demo video by [@ensean](https://github.com/ensean).
 
 ## Built with Claude Code, inside Loom
 
